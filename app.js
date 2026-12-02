@@ -3,6 +3,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.2.0/firebas
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, onSnapshot, writeBatch } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js';
 import * as E from './engine.js';
+import { makeSuggester, normPayee } from './categorize.js';
 const { fmt, ymOf, addM, uid, monthName, cell, isCredit, onBudget, ccId, isCC, normType, lines } = E;
 
 const fbApp = initializeApp({ apiKey: "AIzaSyBqWgcwSMZNJ370MshhgB_5bes3TLGvYn4", authDomain: "envelope-budget-a9b1d.firebaseapp.com", projectId: "envelope-budget-a9b1d", storageBucket: "envelope-budget-a9b1d.firebasestorage.app", messagingSenderId: "389963243071", appId: "1:389963243071:web:1c3043f293b6945183e28a" });
@@ -46,7 +47,7 @@ const groupOf = id => S.groups.find(g => g.cats.some(c => c.id === id));
 
 function normalize(o) {
   o.accounts ||= []; o.groups ||= []; o.assigned ||= {}; o.txns ||= [];
-  o.scheduled ||= []; o.monthNotes ||= {}; o.ccMeta ||= {}; o.payeeRules ||= []; o.flagNames ||= {}; o.moves ||= []; o.settings ||= {};
+  o.scheduled ||= []; o.monthNotes ||= {}; o.ccMeta ||= {}; o.payeeRules ||= []; o.catRules ||= []; o.flagNames ||= {}; o.moves ||= []; o.settings ||= {};
   for (const g of o.groups) g.cats ||= [];
   return o;
 }
@@ -303,7 +304,7 @@ function vAccount() {
   <select data-c="range" style="width:auto;min-height:30px">${[['all', 'All dates'], ['thisMonth', 'This month'], ['last3', 'Last 3 months'], ['thisYear', 'This year'], ['lastYear', 'Last year']].map(([k, l]) => `<option value="${k}" ${ui.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <input data-q="1" id="search" placeholder="Search…" value="${esc(ui.q)}" style="width:170px;min-height:30px"></div>`;
   if (nUnap) h += `<div class="banner info"><span>${nUnap} imported transaction${nUnap > 1 ? 's' : ''} to review.</span><button data-a="quick" data-id="unap">Review</button><button data-a="approveAll">Approve all</button></div>`;
-  if (nUncat) h += `<div class="banner"><span>${nUncat} transaction${nUncat > 1 ? 's need' : ' needs'} a category.</span><button data-a="quick" data-id="uncat">Show them</button></div>`;
+  if (nUncat) h += `<div class="banner"><span>${nUncat} transaction${nUncat > 1 ? 's need' : ' needs'} a category.</span><button data-a="quick" data-id="uncat">Show them</button><button data-a="autoCatAll">Auto-categorize</button></div>`;
   if (ui.txSel.size) h += `<div class="bulk"><b>${ui.txSel.size} selected</b><button data-a="bApprove">Approve</button><button data-a="bClear">Mark cleared</button><button data-a="bUnclear">Mark uncleared</button><select data-c="bCat"><option value="">Categorize as…</option>${catOptions('', true)}</select><select data-c="bFlag"><option value="">Flag…</option><option value="none">No flag</option>${FLAGS.map(f => `<option value="${f}">${esc(flagName(f))}</option>`).join('')}</select><select data-c="bMove"><option value="">Move to account…</option>${S.accounts.filter(x => !x.closed).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button class="danger" data-a="bDelete">Delete</button><button class="ghost" data-a="bNone">Clear</button></div>`;
   h += `<table class="reg"><thead><tr><th class="ck"><input type="checkbox" data-a="txSelAll" aria-label="Select all"></th><th class="hide-s">⚑</th>${all ? '<th class="hide-s">Account</th>' : ''}<th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Memo</th><th class="r hide-s">Outflow</th><th class="r hide-s">Inflow</th>${all ? '' : '<th class="r hide-s">Balance</th>'}<th></th></tr></thead><tbody>`;
   if (ui.edit === 'new') h += editRow(null, cols, all ? (S.accounts.find(x => !x.closed && onBudget(x))?.id) : a.id);
@@ -321,7 +322,7 @@ function vAccount() {
     const cat = t.transferAcct && !t.catId ? '' : t.catId === 'split' ? 'Split (' + (t.splits || []).length + ')' : catName(t.catId);
     h += `<tr class="tx ${ui.txSel.has(t.id) ? 'sel' : ''} ${t.approved === false ? 'unap' : ''}" data-tx="${t.id}"><td class="ck"><input type="checkbox" data-a="txSel" data-id="${t.id}" ${ui.txSel.has(t.id) ? 'checked' : ''} aria-label="Select"></td>
     <td class="hide-s"><button class="flagb" data-a="flagCycle" data-id="${t.id}" aria-label="Flag"><i class="flag ${t.flag || ''}"></i></button></td>${all ? `<td class="hide-s">${esc(acct(t.accountId)?.name)}</td>` : ''}
-    <td class="dt num">${fmtDate(t.date)}</td><td class="pay">${esc(t.payee)}</td><td class="catc">${needsCat(t) ? '<span class="needcat">Needs a category</span>' : esc(cat)}</td><td class="memo hide-s">${esc(t.memo)}</td>
+    <td class="dt num">${fmtDate(t.date)}</td><td class="pay">${esc(t.payee)}</td><td class="catc">${needsCat(t) ? '<span class="needcat">Needs a category</span>' : esc(cat)}${t.approved === false && t.autoCat && !needsCat(t) ? ` <span class="autoc" style="font-size:11px;font-weight:600;color:var(--acc);border:1px solid var(--acc);border-radius:5px;padding:0 4px;margin-left:4px" title="${t.autoCat === 'rule' ? 'From your category rule' : t.autoCat === 'history' ? 'Same as you chose before for this payee' : t.autoCat === 'bank' ? 'From your bank\'s category' : 'Guessed from the store name'}">auto</span>` : ''}</td><td class="memo hide-s">${esc(t.memo)}</td>
     <td class="r hide-s">${t.amount < 0 ? fmt(-t.amount) : ''}</td><td class="r hide-s">${t.amount > 0 ? fmt(t.amount) : ''}</td>${all ? '' : `<td class="r hide-s ${run[t.id] < 0 ? 'neg' : ''}">${fmt(run[t.id])}</td>`}
     <td class="amt num">${fmt(t.amount)}</td><td class="clrc">${t.approved === false ? `<button class="chip" data-a="approve" data-id="${t.id}">Approve</button> ` : ''}<button class="clr ${t.cleared === 'c' ? 'c' : t.cleared === 'r' ? 'r' : ''}" data-a="clr" data-id="${t.id}" title="${t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared'}">${t.cleared === 'r' ? '🔒' : 'C'}</button></td></tr>`;
   }
@@ -331,6 +332,25 @@ function vAccount() {
   return h;
 }
 const needsCat = t => { const a = acct(t.accountId); if (!a || !onBudget(a) || t.payee === 'Starting balance') return false; if (t.transferAcct) { const o = acct(t.transferAcct); if (o && onBudget(o)) return false } if (t.catId === 'split') return (t.splits || []).some(s => !s.catId); return !t.catId };
+// fill categories on newly imported transactions; returns how many got one
+function autoFill(list, rows) {
+  const sug = makeSuggester(S), bc = {};
+  for (const r of rows || []) if (r.bankCat) bc[`${r.date}|${r.amount}|${E.cleanPayee(r.payee)}`] = r.bankCat;
+  let n = 0;
+  for (const t of list) {
+    const bank = bc[`${t.date}|${t.amount}|${E.cleanPayee(t.importPayee || t.payee)}`] || '';
+    if (bank) t.bankCat = bank;
+    const s = sug(t.payee, bank, t.importPayee);
+    if (s && (!t.catId || s.why === 'rule')) { t.catId = s.catId; t.autoCat = s.why; n++ } else if (t.catId) { t.autoCat = 'history'; n++ }
+  }
+  return n;
+}
+// after you pick a category for one transaction, give it to other uncategorized ones from the same payee
+function spreadCat(src) {
+  if (!src || !src.catId || src.catId === 'split' || src.catId === 'rta') return 0; const k = normPayee(src.importPayee || src.payee); if (!k) return 0; let n = 0;
+  for (const t of S.txns) if (t !== src && needsCat(t) && !t.splits && (normPayee(t.importPayee || t.payee) === k || normPayee(t.payee) === k)) { t.catId = src.catId; t.autoCat = 'history'; n++ }
+  return n;
+}
 const flagName = f => S.flagNames?.[f] || f[0].toUpperCase() + f.slice(1);
 function catOptions(sel, noRta) {
   let h = noRta ? '' : `<optgroup label="Inflow"><option value="rta" ${sel === 'rta' ? 'selected' : ''}>Ready to Assign</option></optgroup>`;
@@ -454,6 +474,7 @@ function vSettings() {
   <section class="panel"><h3>Appearance</h3><label>Theme<select data-c="theme" style="max-width:240px">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<option value="${k}" ${theme === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="inline"><input type="checkbox" data-c="bars" ${S.settings.bars !== false ? 'checked' : ''}> Show target progress bars</label></section>
   <section class="panel"><h3>Flags</h3><span class="muted">Name your flags to tag transactions (e.g. "Reimbursable").</span><div class="row2">${FLAGS.map(f => `<label><span><i class="flag ${f}"></i> ${f}</span><input data-flagname="${f}" value="${esc(S.flagNames[f] || '')}" placeholder="${f[0].toUpperCase() + f.slice(1)}"></label>`).join('')}</div></section>
   <section class="panel"><h3>Payees</h3><span class="muted">Rename a payee everywhere. Renaming to an existing payee merges them.</span><div class="list">${payees.length ? payees.map(([p, n]) => `<div class="li"><span>${esc(p)} <span class="muted">· ${n}</span></span><button class="ghost" data-a="renamePayee" data-id="${esc(p)}">Rename</button></div>`).join('') : '<span class="muted">No payees yet.</span>'}</div></section>
+  <section class="panel"><h3>Category rules</h3><span class="muted">Imported and new transactions are categorized automatically: first by these rules, then by what you chose before for the same payee, then by your bank's category, then by common store names (e.g. Shell → a category with "Gas" in its name). They still wait for your approval.</span><div class="list">${S.catRules.map((r, i) => `<div class="li"><span>Payee contains "${esc(r.match)}" → <b>${esc(catName(r.catId))}</b></span><button class="ghost danger" data-a="delCatRule" data-id="${i}">Remove</button></div>`).join('') || '<span class="muted">No rules yet.</span>'}</div><div class="row2"><input id="crMatch" placeholder="Payee contains, e.g. Kroger"><select id="crCat"><option value="">Category…</option>${catOptions('', true)}</select></div><div class="btns"><button data-a="addCatRule">Add rule</button></div></section>
   <section class="panel"><h3>Import rename rules</h3><span class="muted">When an imported payee contains the text on the left, rename it.</span><div class="list">${S.payeeRules.map((r, i) => `<div class="li"><span>"${esc(r.match)}" → <b>${esc(r.to)}</b></span><button class="ghost danger" data-a="delRule" data-id="${i}">Remove</button></div>`).join('')}</div><div class="row2"><input id="ruleMatch" placeholder="Contains, e.g. AMZN MKTP"><input id="ruleTo" placeholder="Rename to, e.g. Amazon"></div><div class="btns"><button data-a="addRule">Add rule</button></div></section>
   <section class="panel"><h3>Backup &amp; data</h3><span class="muted">Your budget syncs live to your private database. Keep a backup copy too.</span><div class="btns" style="justify-content:flex-start"><button class="pri" data-a="exportJson">Download backup (.json)</button><button data-a="exportCsv">Export transactions (.csv)</button><button data-a="importJson">Restore from backup…</button><input type="file" id="jsonInput" accept=".json,application/json" hidden></div>
   <div class="btns" style="justify-content:flex-start"><button class="danger" data-a="fresh">Fresh start (keep categories)</button><button data-a="loadSample">Load sample data</button></div></section>
@@ -518,14 +539,14 @@ function importFile(file) {
   file.text().then(text => {
     const isOfx = /<OFX>|<STMTTRN>/i.test(text);
     const accSel = `<label>Import into<select name="acc">${S.accounts.filter(a => !a.closed).map(a => `<option value="${a.id}" ${a.id === accId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
-    const finish = (rows, acc) => { const p = E.planImport(S, acc, rows); if (!p.add.length && !p.match.length) { toast(p.dupes ? 'Everything in that file was already imported' : 'No transactions found'); return } commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add) }); toast(`Imported ${p.add.length}${p.match.length ? `, matched ${p.match.length}` : ''}${p.dupes ? `, skipped ${p.dupes} already imported` : ''}`); ui.quick = p.add.length ? 'unap' : 'all'; go('acct/' + acc) };
+    const finish = (rows, acc) => { const p = E.planImport(S, acc, rows); if (!p.add.length && !p.match.length) { toast(p.dupes ? 'Everything in that file was already imported' : 'No transactions found'); return } const auto = autoFill(p.add, rows); commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add) }); toast(`Imported ${p.add.length}${auto ? ` (${auto} categorized automatically)` : ''}${p.match.length ? `, matched ${p.match.length}` : ''}${p.dupes ? `, skipped ${p.dupes} already imported` : ''}`); ui.quick = p.add.length ? 'unap' : 'all'; go('acct/' + acc) };
     if (isOfx) { const rows = E.parseOFX(text); return modal(`<h3>Import ${rows.length} transactions</h3><form id="mf" class="tf">${accSel}<div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">Import</button></div></form>`, d => d.querySelector('#mf').onsubmit = e => { e.preventDefault(); const acc = e.target.acc.value; closeModal(); finish(rows, acc) }) }
     const grid = E.parseCSV(text); if (!grid.length) return toast('That file is empty');
     const hasHeader = grid[0].some(c => /[a-z]/i.test(c) && !/^-?\$?[\d,.]+$/.test(c) && !E.parseDate(c));
     const head = hasHeader ? grid[0] : grid[0].map((_, i) => 'Column ' + (i + 1)); const g = E.guessColumns(head);
     const colSel = (name, label, v, opt) => `<label>${label}<select name="${name}">${opt ? '<option value="-1">(none)</option>' : ''}${head.map((h, i) => `<option value="${i}" ${v === i ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select></label>`;
-    const useSplit = g.amount < 0 && g.out >= 0;
-    modal(`<h3>Import from CSV</h3><form id="mf" class="tf">${accSel}<div class="row2">${colSel('date', 'Date column', g.date)}${colSel('payee', 'Payee column', g.payee)}${colSel('memo', 'Memo column', g.memo, 1)}<label>Date format<select name="df"><option value="mdy">MM/DD/YYYY (US)</option><option value="dmy">DD/MM/YYYY</option></select></label></div>
+    const useSplit = g.amount < 0 && g.out >= 0; const gCat = head.findIndex(h => /categor/i.test(h));
+    modal(`<h3>Import from CSV</h3><form id="mf" class="tf">${accSel}<div class="row2">${colSel('date', 'Date column', g.date)}${colSel('payee', 'Payee column', g.payee)}${colSel('memo', 'Memo column', g.memo, 1)}${colSel('bcat', 'Bank category column (helps auto-categorize)', gCat, 1)}<label>Date format<select name="df"><option value="mdy">MM/DD/YYYY (US)</option><option value="dmy">DD/MM/YYYY</option></select></label></div>
     <label>Amounts are in<select name="mode"><option value="one" ${useSplit ? '' : 'selected'}>One column (negative = money out)</option><option value="two" ${useSplit ? 'selected' : ''}>Two columns (outflow and inflow)</option></select></label>
     <div class="row2">${colSel('amount', 'Amount column', g.amount >= 0 ? g.amount : 0, 1)}${colSel('out', 'Outflow column', g.out, 1)}${colSel('in', 'Inflow column', g.in, 1)}</div>
     <label class="inline"><input type="checkbox" name="flip"> Flip signs (some credit card files list purchases as positive)</label>
@@ -533,7 +554,7 @@ function importFile(file) {
     <div class="prev"><table>${grid.slice(0, 6).map((r, i) => `<tr>${r.map(c => i === 0 && hasHeader ? `<th>${esc(c)}</th>` : `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>
     <div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">Import</button></div></form>`, d => d.querySelector('#mf').onsubmit = e => {
       e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const ci = k => +f[k];
-      const rows = []; for (const r of grid.slice(f.hdr ? 1 : 0)) { const date = E.parseDate(r[ci('date')], f.df); if (!date) continue; let amt = f.mode === 'two' ? (ci('in') >= 0 ? Math.abs(E.parseAmount(r[ci('in')]) || 0) : 0) - (ci('out') >= 0 ? Math.abs(E.parseAmount(r[ci('out')]) || 0) : 0) : E.parseAmount(r[ci('amount')]); if (isNaN(amt) || !amt) continue; if (f.flip) amt = -amt; rows.push({ date, amount: amt, payee: r[ci('payee')] || '', memo: ci('memo') >= 0 ? r[ci('memo')] || '' : '' }) }
+      const rows = []; for (const r of grid.slice(f.hdr ? 1 : 0)) { const date = E.parseDate(r[ci('date')], f.df); if (!date) continue; let amt = f.mode === 'two' ? (ci('in') >= 0 ? Math.abs(E.parseAmount(r[ci('in')]) || 0) : 0) - (ci('out') >= 0 ? Math.abs(E.parseAmount(r[ci('out')]) || 0) : 0) : E.parseAmount(r[ci('amount')]); if (isNaN(amt) || !amt) continue; if (f.flip) amt = -amt; rows.push({ date, amount: amt, payee: r[ci('payee')] || '', memo: ci('memo') >= 0 ? r[ci('memo')] || '' : '', bankCat: ci('bcat') >= 0 ? r[ci('bcat')] || '' : '' }) }
       closeModal(); finish(rows, f.acc);
     }, true);
   });
@@ -552,7 +573,7 @@ function readTxForm(f) {
   return { acc: o.acc, date: o.date, payee, to, catId: o.cat || null, splits, memo: (o.memo || '').trim(), amount, flag: o.flag || '', cleared: o.cleared ? 'c' : null, freq: o.freq || 'once' };
 }
 function saveTx(f, again) {
-  const r = readTxForm(f); if (!r) return; const id = f.dataset.id, isSched = !!f.dataset.sched;
+  const r = readTxForm(f); if (!r) return; const id = f.dataset.id, isSched = !!f.dataset.sched; saveTx.spread = 0;
   const base = { date: r.date, accountId: r.acc, payee: r.to ? 'Transfer : ' + r.to.name : r.payee, catId: r.splits ? 'split' : r.catId, memo: r.memo, amount: r.amount, flag: r.flag };
   if (r.splits) base.splits = r.splits;
   if (isSched || (!id && (r.freq !== 'once' || r.date > today()))) {
@@ -567,8 +588,10 @@ function saveTx(f, again) {
       if (r.to) { const otherId = wasOther || uid(); const [a, b] = E.transferPair(S, t, r.to.id, otherId); Object.assign(t, a); const old = S.txns.find(x => x.id === otherId); if (old) Object.assign(old, { ...b, cleared: old.cleared }); else S.txns.push(b) }
       else { if (wasOther) S.txns = S.txns.filter(x => x.id !== wasOther); delete t.transferAcct; delete t.transferId }
     }
+    if (id && !r.to) { const t = S.txns.find(x => x.id === id); if (t) { delete t.autoCat; saveTx.spread = spreadCat(t) } }
     ui.edit = again ? 'new' : null;
   }, 'Saved');
+  if (saveTx.spread) { toast(`Saved. Also categorized ${saveTx.spread} other transaction${saveTx.spread > 1 ? 's' : ''} from the same payee`, true); saveTx.spread = 0 }
 }
 
 // ---------- events ----------
@@ -625,6 +648,9 @@ const A = {
   bApprove: () => bulk(t => t.approved = true, 'Approved'), bClear: () => bulk(t => { if (t.cleared !== 'r') t.cleared = 'c' }, 'Marked cleared'), bUnclear: () => bulk(t => { if (t.cleared !== 'r') t.cleared = 'u' }, 'Marked uncleared'),
   bDelete: () => { const n = ui.txSel.size; confirmBox(`Delete ${n} transaction${n > 1 ? 's' : ''}?`, 'You can undo this right after.', () => { commit(() => { const ids = new Set(ui.txSel); S.txns.filter(t => ids.has(t.id) && t.transferId).forEach(t => ids.add(t.transferId)); S.txns = S.txns.filter(t => !ids.has(t.id)); ui.txSel.clear() }, 'Deleted') }, 'Delete') },
   approve: el => commit(() => S.txns.find(t => t.id === el.dataset.id).approved = true),
+  autoCatAll: () => { const sug = makeSuggester(S); let n = 0; const list = S.txns.filter(t => needsCat(t) && !t.splits && (ui.acct === 'all' || t.accountId === ui.acct)); const picks = list.map(t => [t.id, sug(t.payee, t.bankCat, t.importPayee)]).filter(x => x[1]); if (!picks.length) return toast('No matches yet. Categorize one, or add a category rule in Settings'); commit(() => { for (const [id, s] of picks) { const t = S.txns.find(x => x.id === id); t.catId = s.catId; t.autoCat = s.why; if (t.approved !== false) t.approved = false; n++ } }, `Categorized ${picks.length} of ${list.length}. Review and approve them`); ui.quick = 'unap'; render() },
+  addCatRule: () => { const m = $('#crMatch').value.trim(), c = $('#crCat').value; if (!m || !c) return toast('Fill in the text and pick a category'); commit(() => S.catRules.push({ match: m, catId: c }), 'Category rule added') },
+  delCatRule: el => commit(() => S.catRules.splice(+el.dataset.id, 1)),
   approveAll: () => commit(() => S.txns.forEach(t => { if (t.approved === false && (ui.acct === 'all' || t.accountId === ui.acct)) t.approved = true }), 'All approved'),
   clr: el => { const t = S.txns.find(x => x.id === el.dataset.id); if (t.cleared === 'r') return confirmBox('Unlock reconciled transaction?', 'This transaction was reconciled. Changing it may make your balance disagree with your bank.', () => commit(() => t.cleared = 'c'), 'Unlock', false); commit(() => t.cleared = t.cleared === 'c' ? 'u' : 'c') },
   flagCycle: el => commit(() => { const t = S.txns.find(x => x.id === el.dataset.id); const i = FLAGS.indexOf(t.flag); t.flag = i === FLAGS.length - 1 ? '' : FLAGS[i + 1] }),
@@ -669,13 +695,13 @@ document.addEventListener('change', e => {
   else if (c === 'rCat') { ui.rCat = t.value; render() }
   else if (c === 'theme') { lsSet('eb-theme', t.value); try { localStorage.setItem('eb-theme', t.value) } catch (e) { } document.documentElement.dataset.theme = t.value === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t.value }
   else if (c === 'bars') commit(() => S.settings.bars = t.checked);
-  else if (c === 'bCat' && t.value) bulk(x => { if (!(x.transferAcct && onBudget(acct(x.transferAcct)))) { x.catId = t.value; delete x.splits; x.approved = true } }, 'Categorized');
+  else if (c === 'bCat' && t.value) bulk(x => { if (!(x.transferAcct && onBudget(acct(x.transferAcct)))) { x.catId = t.value; delete x.splits; delete x.autoCat; x.approved = true } }, 'Categorized');
   else if (c === 'bFlag' && t.value) bulk(x => x.flag = t.value === 'none' ? '' : t.value, 'Flag updated');
   else if (c === 'bMove' && t.value) bulk(x => { if (!x.transferAcct) x.accountId = t.value }, 'Moved');
   if (t.id === 'impInput' && t.files[0]) { importFile(t.files[0]); t.value = '' }
   if (t.id === 'jsonInput' && t.files[0]) { t.files[0].text().then(x => { try { const o = JSON.parse(x); if (!o.groups || !o.txns || !o.accounts) throw 0; confirmBox('Restore this backup?', `It has ${o.accounts.length} accounts and ${o.txns.length} transactions, and replaces your current budget. You can undo right after.`, () => commit(() => S = normalize(o), 'Backup restored'), 'Restore') } catch (err) { toast('That backup could not be read') } }); t.value = '' }
   if (t.name === 'cat' && t.closest('#txf')) { $('#splits').hidden = t.value !== 'split'; if (t.value === 'split') splitLeft() }
-  if (t.name === 'payee' && t.closest('#txf')) { const f = t.closest('#txf'); const mem = E.payeeMemory(S)[t.value.trim().toLowerCase()]; if (mem && !f.cat.value && f.cat.querySelector(`option[value="${mem}"]`)) f.cat.value = mem }
+  if (t.name === 'payee' && t.closest('#txf')) { const f = t.closest('#txf'); const sg = makeSuggester(S)(t.value.trim()); const mem = sg && sg.catId; if (mem && !f.cat.value && f.cat.querySelector(`option[value="${mem}"]`)) f.cat.value = mem }
 });
 document.addEventListener('input', e => {
   const t = e.target;
