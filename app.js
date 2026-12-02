@@ -3,7 +3,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.2.0/firebas
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, onSnapshot, writeBatch } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js';
 import * as E from './engine.js';
-import { makeSuggester, normPayee } from './categorize.js';
+import { makeSuggester, normPayee, reviewImport, applyRulePack, ruleText, ruleAccount } from './categorize.js';
 const { fmt, ymOf, addM, uid, monthName, cell, isCredit, onBudget, ccId, isCC, normType, lines } = E;
 
 const fbApp = initializeApp({ apiKey: "AIzaSyBqWgcwSMZNJ370MshhgB_5bes3TLGvYn4", authDomain: "envelope-budget-a9b1d.firebaseapp.com", projectId: "envelope-budget-a9b1d", storageBucket: "envelope-budget-a9b1d.firebasestorage.app", messagingSenderId: "389963243071", appId: "1:389963243071:web:1c3043f293b6945183e28a" });
@@ -117,7 +117,7 @@ function vSide() {
   const secs = [['cash', 'Cash', a => onBudget(a) && !isCredit(a) && !a.closed], ['credit', 'Credit', a => isCredit(a) && !a.closed], ['tracking', 'Tracking', a => !onBudget(a) && !a.closed], ['closed', 'Closed', a => a.closed]];
   const unap = id => S.txns.filter(t => t.accountId === id && t.approved === false).length;
   let h = `<div class="brand"><img src="icon.svg" alt=""><div><b>Envelope Budget</b><small class="sync" data-sync></small></div></div>
-  ${nav('plan', 'Plan', 'plan', ui.route === 'plan')}${nav('reflect', 'Reflect', 'reflect', ui.route === 'reflect')}${nav('acct/all', 'All Accounts', 'all', ui.route === 'acct' && ui.acct === 'all')}`;
+  ${nav('plan', 'Plan', 'plan', ui.route === 'plan')}${nav('reflect', 'Reflect', 'reflect', ui.route === 'reflect')}${nav('acct/all', 'All Accounts', 'all', ui.route === 'acct' && ui.acct === 'all')}${(() => { const n = S.txns.filter(t => t.approved === false && acct(t.accountId)).length; return n ? `<a href="#acct/all" class="review" data-a="gotoReview"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>Needs review<span class="badge">${n}</span></a>` : '' })()}`;
   for (const [k, label, f] of secs) {
     const list = S.accounts.filter(f); if (!list.length) continue;
     const tot = list.reduce((s, a) => s + b[a.id].working, 0), closed = ui.secClosed.has(k);
@@ -300,11 +300,11 @@ function vAccount() {
   let h = `<div class="ahead"><div><h1>${all ? 'All Accounts' : esc(a.name)} ${all ? '' : `<button class="ghost" data-a="editAcct" data-id="${a.id}" aria-label="Edit account">✎</button>`}</h1><span class="muted">${all ? `${ids.length} open accounts` : `${normType(a.type)}${onBudget(a) ? '' : ' · tracking'}${a.lastReconciled ? ' · Last reconciled ' + fmtDate(a.lastReconciled) : ''}${a.closed ? ' · closed' : ''}`}</span></div>
   <div class="bals"><div><span>Cleared Balance</span><b class="${cl < 0 ? 'neg' : ''}">${fmt(cl)}</b></div><i>+</i><div><span>Uncleared Balance</span><b class="${un < 0 ? 'neg' : ''}">${fmt(un)}</b></div><i>=</i><div><span>Working Balance</span><b class="${cl + un < 0 ? 'neg' : ''}">${fmt(cl + un)}</b></div>${all ? '' : '<button data-a="reconcile">Reconcile</button>'}</div></div>
   <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><button data-a="importFile">Import File</button><input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt" hidden>
-  <span class="sp"></span>${[['all', 'All'], ['uncl', `Uncleared${nUncl ? ' ' + nUncl : ''}`], ['unap', `Needs approval${nUnap ? ' ' + nUnap : ''}`], ['uncat', `Needs category${nUncat ? ' ' + nUncat : ''}`], ['flag', 'Flagged']].map(([k, l]) => `<button class="chip ${ui.quick === k ? 'on' : ''}" data-a="quick" data-id="${k}">${l}</button>`).join('')}
+  <span class="sp"></span>${[['all', 'All'], ['uncl', `Uncleared${nUncl ? ' ' + nUncl : ''}`], ['unap', `Needs review${nUnap ? ' ' + nUnap : ''}`], ['uncat', `Needs category${nUncat ? ' ' + nUncat : ''}`], ['flag', 'Flagged']].map(([k, l]) => `<button class="chip ${ui.quick === k ? 'on' : ''}" data-a="quick" data-id="${k}">${l}</button>`).join('')}
   <select data-c="range" style="width:auto;min-height:30px">${[['all', 'All dates'], ['thisMonth', 'This month'], ['last3', 'Last 3 months'], ['thisYear', 'This year'], ['lastYear', 'Last year']].map(([k, l]) => `<option value="${k}" ${ui.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <input data-q="1" id="search" placeholder="Search…" value="${esc(ui.q)}" style="width:170px;min-height:30px"></div>`;
-  if (nUnap) h += `<div class="banner info"><span>${nUnap} imported transaction${nUnap > 1 ? 's' : ''} to review.</span><button data-a="quick" data-id="unap">Review</button><button data-a="approveAll">Approve all</button></div>`;
-  if (nUncat) h += `<div class="banner"><span>${nUncat} transaction${nUncat > 1 ? 's need' : ' needs'} a category.</span><button data-a="quick" data-id="uncat">Show them</button><button data-a="autoCatAll">Auto-categorize</button></div>`;
+  if (nUnap) h += `<div class="banner info"><span>${nUnap} transaction${nUnap > 1 ? 's need' : ' needs'} your review. Fix the category or accept it; the app remembers your choice.</span><button data-a="quick" data-id="unap">Review</button><button data-a="recheck">Re-check with rules</button><button data-a="approveAll">Accept all</button></div>`;
+  if (nUncat && base.some(t => needsCat(t) && t.approved !== false)) h += `<div class="banner"><span>${nUncat} transaction${nUncat > 1 ? 's need' : ' needs'} a category.</span><button data-a="quick" data-id="uncat">Show them</button><button data-a="recheck">Auto-categorize</button></div>`;
   if (ui.txSel.size) h += `<div class="bulk"><b>${ui.txSel.size} selected</b><button data-a="bApprove">Approve</button><button data-a="bClear">Mark cleared</button><button data-a="bUnclear">Mark uncleared</button><select data-c="bCat"><option value="">Categorize as…</option>${catOptions('', true)}</select><select data-c="bFlag"><option value="">Flag…</option><option value="none">No flag</option>${FLAGS.map(f => `<option value="${f}">${esc(flagName(f))}</option>`).join('')}</select><select data-c="bMove"><option value="">Move to account…</option>${S.accounts.filter(x => !x.closed).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button class="danger" data-a="bDelete">Delete</button><button class="ghost" data-a="bNone">Clear</button></div>`;
   h += `<table class="reg"><thead><tr><th class="ck"><input type="checkbox" data-a="txSelAll" aria-label="Select all"></th><th class="hide-s">⚑</th>${all ? '<th class="hide-s">Account</th>' : ''}<th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Memo</th><th class="r hide-s">Outflow</th><th class="r hide-s">Inflow</th>${all ? '' : '<th class="r hide-s">Balance</th>'}<th></th></tr></thead><tbody>`;
   if (ui.edit === 'new') h += editRow(null, cols, all ? (S.accounts.find(x => !x.closed && onBudget(x))?.id) : a.id);
@@ -322,9 +322,9 @@ function vAccount() {
     const cat = t.transferAcct && !t.catId ? '' : t.catId === 'split' ? 'Split (' + (t.splits || []).length + ')' : catName(t.catId);
     h += `<tr class="tx ${ui.txSel.has(t.id) ? 'sel' : ''} ${t.approved === false ? 'unap' : ''}" data-tx="${t.id}"><td class="ck"><input type="checkbox" data-a="txSel" data-id="${t.id}" ${ui.txSel.has(t.id) ? 'checked' : ''} aria-label="Select"></td>
     <td class="hide-s"><button class="flagb" data-a="flagCycle" data-id="${t.id}" aria-label="Flag"><i class="flag ${t.flag || ''}"></i></button></td>${all ? `<td class="hide-s">${esc(acct(t.accountId)?.name)}</td>` : ''}
-    <td class="dt num">${fmtDate(t.date)}</td><td class="pay">${esc(t.payee)}</td><td class="catc">${needsCat(t) ? '<span class="needcat">Needs a category</span>' : esc(cat)}${t.approved === false && t.autoCat && !needsCat(t) ? ` <span class="autoc" style="font-size:11px;font-weight:600;color:var(--acc);border:1px solid var(--acc);border-radius:5px;padding:0 4px;margin-left:4px" title="${t.autoCat === 'rule' ? 'From your category rule' : t.autoCat === 'history' ? 'Same as you chose before for this payee' : t.autoCat === 'bank' ? 'From your bank\'s category' : 'Guessed from the store name'}">auto</span>` : ''}</td><td class="memo hide-s">${esc(t.memo)}</td>
+    <td class="dt num">${fmtDate(t.date)}</td><td class="pay">${esc(t.payee)}</td><td class="catc">${needsCat(t) ? '<span class="needcat">Needs a category</span>' : esc(cat)}${t.approved === false && t.review ? ' ' + reviewPills(t) : ''}</td><td class="memo hide-s">${esc(t.memo)}</td>
     <td class="r hide-s">${t.amount < 0 ? fmt(-t.amount) : ''}</td><td class="r hide-s">${t.amount > 0 ? fmt(t.amount) : ''}</td>${all ? '' : `<td class="r hide-s ${run[t.id] < 0 ? 'neg' : ''}">${fmt(run[t.id])}</td>`}
-    <td class="amt num">${fmt(t.amount)}</td><td class="clrc">${t.approved === false ? `<button class="chip" data-a="approve" data-id="${t.id}">Approve</button> ` : ''}<button class="clr ${t.cleared === 'c' ? 'c' : t.cleared === 'r' ? 'r' : ''}" data-a="clr" data-id="${t.id}" title="${t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared'}">${t.cleared === 'r' ? '🔒' : 'C'}</button></td></tr>`;
+    <td class="amt num">${fmt(t.amount)}</td><td class="clrc">${t.approved === false ? `<button class="chip" data-a="approve" data-id="${t.id}">${t.review ? 'Accept' : 'Approve'}</button> ` : ''}<button class="clr ${t.cleared === 'c' ? 'c' : t.cleared === 'r' ? 'r' : ''}" data-a="clr" data-id="${t.id}" title="${t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared'}">${t.cleared === 'r' ? '🔒' : 'C'}</button></td></tr>`;
   }
   h += '</tbody></table>';
   if (!list.length && ui.edit !== 'new') h += `<div class="empty">${base.length ? 'No transactions match.' : 'No transactions yet. Add one, or import a file from your bank (CSV, OFX or QFX).'}</div>`;
@@ -340,15 +340,45 @@ function autoFill(list, rows) {
   for (const t of list) {
     const bank = bc[`${t.date}|${t.amount}|${E.cleanPayee(t.importPayee || t.payee)}`] || '';
     if (bank) t.bankCat = bank;
-    const s = sug(t.payee, bank, t.importPayee);
-    if (s && (!t.catId || s.why === 'rule')) { t.catId = s.catId; t.autoCat = s.why; n++ } else if (t.catId) { t.autoCat = 'history'; n++ }
+    if (t.transferAcct) continue;
+    const s = sug(t.payee, bank, t.importPayee, t.amount);
+    if (s && s.transfer && s.transfer !== t.accountId) { t._xfer = s.transfer; t.autoCat = 'rule'; n++ }
+    else if (s && s.needAcct) { t._needAcct = s.needAcct }
+    else if (s && s.catId && (!t.catId || s.why === 'rule')) { t.catId = s.catId; t.autoCat = s.why; n++ } else if (t.catId) { t.autoCat = 'history'; n++ }
   }
   return n;
 }
+// turn rule transfers (t._xfer) into real transfers; links to a matching transaction already in the other account
+function linkTransfers(list) {
+  for (const t of list) {
+    const to = t._xfer; delete t._xfer; if (!to) continue;
+    const other = S.txns.find(x => x.accountId === to && !x.transferAcct && x.amount === -t.amount && Math.abs(E.daysBetween(x.date, t.date)) <= 5);
+    const [a, b] = E.transferPair(S, t, to, other ? other.id : uid()); Object.assign(t, a);
+    if (other) Object.assign(other, { ...b, cleared: other.cleared, importId: other.importId, approved: other.approved }); else S.txns.push(b);
+  }
+}
+const autoApprove = () => S.settings.autoApprove !== false;
+// run rules + review over transactions still waiting for you (after new rules, or on demand)
+function recheck(onlyIds) {
+  const scope = ui.route === 'acct' && ui.acct !== 'all' ? ui.acct : null;
+  const list = S.txns.filter(t => t.approved === false && !t.transferAcct && (onlyIds ? onlyIds.has(t.id) : !scope || t.accountId === scope));
+  for (const t of list) { if (t.importPayee) { const c = E.cleanPayee(t.importPayee), was = E.applyRules({ payeeRules: [] }, c); if (t.payee === c || t.payee === was || !t.payee) t.payee = E.applyRules(S, c) } if ((t.autoCat || !t.catId) && !t.splits) { t.catId = null; delete t.autoCat } }
+  autoFill(list); linkTransfers(list); return reviewImport(S, list, { autoApprove: autoApprove() });
+}
+const REASON = { nocat: 'b', new: 'w', changed: 'w', unusual: 'w', dupe: 'b' };
+document.head.insertAdjacentHTML('beforeend', `<style>.rvw{display:inline-block;font-size:11px;font-weight:600;line-height:16px;border-radius:5px;padding:0 5px;margin:1px 0 1px 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rvw.w{background:rgba(217,138,0,.16);color:#8a5600}.rvw.b{background:rgba(221,51,51,.14);color:#a32020}:root[data-theme=dark] .rvw.w{color:#f0b54a}:root[data-theme=dark] .rvw.b{color:#ff8a80}a.review .badge{margin-left:auto}</style>`);
+const reviewPills = t => (t.review || []).filter(r => !(r.msg === 'No category found' && needsCat(t))).map(r => `<span class="rvw ${REASON[r.k] || 'w'}" title="${esc(r.msg)}">${esc(r.msg)}</span>`).join('');
 // after you pick a category for one transaction, give it to other uncategorized ones from the same payee
 function spreadCat(src) {
   if (!src || !src.catId || src.catId === 'split' || src.catId === 'rta') return 0; const k = normPayee(src.importPayee || src.payee); if (!k) return 0; let n = 0;
-  for (const t of S.txns) if (t !== src && needsCat(t) && !t.splits && (normPayee(t.importPayee || t.payee) === k || normPayee(t.payee) === k)) { t.catId = src.catId; t.autoCat = 'history'; n++ }
+  const same = t => normPayee(t.importPayee || t.payee) === k || normPayee(t.payee) === k;
+  for (const t of S.txns) {
+    if (t === src || t.splits || t.transferAcct || Math.sign(t.amount) !== Math.sign(src.amount) || !same(t)) continue;
+    const guessed = t.approved === false && (t.autoCat === 'guess' || t.autoCat === 'bank');
+    if (!needsCat(t) && !guessed) continue;
+    t.catId = src.catId; t.autoCat = 'history'; n++;
+    if (t.review) { t.review = t.review.filter(r => r.k !== 'new' && r.k !== 'nocat'); if (!t.review.length) { delete t.review; if (autoApprove()) t.approved = true } }
+  }
   return n;
 }
 const flagName = f => S.flagNames?.[f] || f[0].toUpperCase() + f.slice(1);
@@ -474,7 +504,8 @@ function vSettings() {
   <section class="panel"><h3>Appearance</h3><label>Theme<select data-c="theme" style="max-width:240px">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<option value="${k}" ${theme === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label><label class="inline"><input type="checkbox" data-c="bars" ${S.settings.bars !== false ? 'checked' : ''}> Show target progress bars</label></section>
   <section class="panel"><h3>Flags</h3><span class="muted">Name your flags to tag transactions (e.g. "Reimbursable").</span><div class="row2">${FLAGS.map(f => `<label><span><i class="flag ${f}"></i> ${f}</span><input data-flagname="${f}" value="${esc(S.flagNames[f] || '')}" placeholder="${f[0].toUpperCase() + f.slice(1)}"></label>`).join('')}</div></section>
   <section class="panel"><h3>Payees</h3><span class="muted">Rename a payee everywhere. Renaming to an existing payee merges them.</span><div class="list">${payees.length ? payees.map(([p, n]) => `<div class="li"><span>${esc(p)} <span class="muted">· ${n}</span></span><button class="ghost" data-a="renamePayee" data-id="${esc(p)}">Rename</button></div>`).join('') : '<span class="muted">No payees yet.</span>'}</div></section>
-  <section class="panel"><h3>Category rules</h3><span class="muted">Imported and new transactions are categorized automatically: first by these rules, then by what you chose before for the same payee, then by your bank's category, then by common store names (e.g. Shell → a category with "Gas" in its name). They still wait for your approval.</span><div class="list">${S.catRules.map((r, i) => `<div class="li"><span>Payee contains "${esc(r.match)}" → <b>${esc(catName(r.catId))}</b></span><button class="ghost danger" data-a="delCatRule" data-id="${i}">Remove</button></div>`).join('') || '<span class="muted">No rules yet.</span>'}</div><div class="row2"><input id="crMatch" placeholder="Payee contains, e.g. Kroger"><select id="crCat"><option value="">Category…</option>${catOptions('', true)}</select></div><div class="btns"><button data-a="addCatRule">Add rule</button></div></section>
+  <section class="panel"><h3>Automatic review</h3><span class="muted">When you import, each transaction is categorized by your rules, then by what you chose before for that payee, then by store name. Confident ones are approved for you. The rest wait in <b>Needs review</b> with the reason: new payee, unusual amount, a bill that changed, a possible duplicate, or no category.</span><label class="inline"><input type="checkbox" data-c="autoApprove" ${S.settings.autoApprove !== false ? 'checked' : ''}> Approve confident matches automatically</label></section>
+  <section class="panel"><h3>Category rules <span class="muted" style="font-weight:400">· ${S.catRules.length}</span></h3><span class="muted">Checked top to bottom; the first match wins. A rule can send a payment to another account as a transfer (e.g. your card payment).</span><div class="btns" style="justify-content:flex-start"><button data-a="importRules">Import rules file…</button><input type="file" id="rulesInput" accept=".json,application/json" hidden>${S.catRules.length ? '<button class="ghost danger" data-a="clearRules">Remove all rules</button>' : ''}</div><div class="list" style="max-height:340px;overflow:auto">${S.catRules.map((r, i) => { const ac = ruleAccount(S, r); return `<div class="li"><span>${esc(ruleText(r))} → <b>${ac ? 'Transfer to ' + esc(acct(ac).name) : r.catId ? esc(catName(r.catId)) : '<span class="neg">add a ' + esc(r.transferName) + ' account</span>'}</b>${r.transferName && !ac && r.catId ? ` <span class="muted">(transfer once you add a "${esc(r.transferName)}" account)</span>` : ''}</span><button class="ghost danger" data-a="delCatRule" data-id="${i}">Remove</button></div>` }).join('') || '<span class="muted">No rules yet.</span>'}</div><div class="row2"><input id="crMatch" placeholder="Payee contains, e.g. Wawa"><select id="crCat"><option value="">Category…</option><optgroup label="Inflow"><option value="rta">Ready to Assign</option></optgroup>${catOptions('', true)}<optgroup label="Transfer to">${S.accounts.filter(a => !a.closed).map(a => `<option value="acct:${a.id}">${esc(a.name)}</option>`).join('')}</optgroup></select></div><div class="row2"><input id="crMin" inputmode="decimal" placeholder="Only if $ amount is at least (optional)"><input id="crMax" inputmode="decimal" placeholder="…and under (optional)"></div><div class="btns"><button data-a="addCatRule">Add rule</button></div></section>
   <section class="panel"><h3>Import rename rules</h3><span class="muted">When an imported payee contains the text on the left, rename it.</span><div class="list">${S.payeeRules.map((r, i) => `<div class="li"><span>"${esc(r.match)}" → <b>${esc(r.to)}</b></span><button class="ghost danger" data-a="delRule" data-id="${i}">Remove</button></div>`).join('')}</div><div class="row2"><input id="ruleMatch" placeholder="Contains, e.g. AMZN MKTP"><input id="ruleTo" placeholder="Rename to, e.g. Amazon"></div><div class="btns"><button data-a="addRule">Add rule</button></div></section>
   <section class="panel"><h3>Backup &amp; data</h3><span class="muted">Your budget syncs live to your private database. Keep a backup copy too.</span><div class="btns" style="justify-content:flex-start"><button class="pri" data-a="exportJson">Download backup (.json)</button><button data-a="exportCsv">Export transactions (.csv)</button><button data-a="importJson">Restore from backup…</button><input type="file" id="jsonInput" accept=".json,application/json" hidden></div>
   <div class="btns" style="justify-content:flex-start"><button class="danger" data-a="fresh">Fresh start (keep categories)</button><button data-a="loadSample">Load sample data</button></div></section>
@@ -539,22 +570,22 @@ function importFile(file) {
   file.text().then(text => {
     const isOfx = /<OFX>|<STMTTRN>/i.test(text);
     const accSel = `<label>Import into<select name="acc">${S.accounts.filter(a => !a.closed).map(a => `<option value="${a.id}" ${a.id === accId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
-    const finish = (rows, acc) => { const p = E.planImport(S, acc, rows); if (!p.add.length && !p.match.length) { toast(p.dupes ? 'Everything in that file was already imported' : 'No transactions found'); return } const auto = autoFill(p.add, rows); commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add) }); toast(`Imported ${p.add.length}${auto ? ` (${auto} categorized automatically)` : ''}${p.match.length ? `, matched ${p.match.length}` : ''}${p.dupes ? `, skipped ${p.dupes} already imported` : ''}`); ui.quick = p.add.length ? 'unap' : 'all'; go('acct/' + acc) };
+    const finish = (rows, acc) => { const p = E.planImport(S, acc, rows); if (!p.add.length && !p.match.length) { toast(p.dupes ? 'Everything in that file was already imported' : 'No transactions found'); return } autoFill(p.add, rows); let rv = { ok: 0, flagged: 0 }; commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add); linkTransfers(p.add); rv = reviewImport(S, p.add, { autoApprove: autoApprove() }) }); toast(`Imported ${p.add.length}: ${rv.ok} ${autoApprove() ? 'approved automatically' : 'categorized'}, ${rv.flagged} need${rv.flagged === 1 ? 's' : ''} your review${p.match.length ? `. Matched ${p.match.length}` : ''}${p.dupes ? `. Skipped ${p.dupes} already imported` : ''}`); ui.quick = rv.flagged ? 'unap' : 'all'; go('acct/' + acc) };
     if (isOfx) { const rows = E.parseOFX(text); return modal(`<h3>Import ${rows.length} transactions</h3><form id="mf" class="tf">${accSel}<div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">Import</button></div></form>`, d => d.querySelector('#mf').onsubmit = e => { e.preventDefault(); const acc = e.target.acc.value; closeModal(); finish(rows, acc) }) }
     const grid = E.parseCSV(text); if (!grid.length) return toast('That file is empty');
     const hasHeader = grid[0].some(c => /[a-z]/i.test(c) && !/^-?\$?[\d,.]+$/.test(c) && !E.parseDate(c));
     const head = hasHeader ? grid[0] : grid[0].map((_, i) => 'Column ' + (i + 1)); const g = E.guessColumns(head);
     const colSel = (name, label, v, opt) => `<label>${label}<select name="${name}">${opt ? '<option value="-1">(none)</option>' : ''}${head.map((h, i) => `<option value="${i}" ${v === i ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select></label>`;
-    const useSplit = g.amount < 0 && g.out >= 0; const gCat = head.findIndex(h => /categor/i.test(h));
+    const useSplit = g.amount < 0 && g.out >= 0; const gCat = head.findIndex(h => /categor/i.test(h)); const gStat = head.findIndex(h => /^\s*(status|state)\s*$/i.test(h));
     modal(`<h3>Import from CSV</h3><form id="mf" class="tf">${accSel}<div class="row2">${colSel('date', 'Date column', g.date)}${colSel('payee', 'Payee column', g.payee)}${colSel('memo', 'Memo column', g.memo, 1)}${colSel('bcat', 'Bank category column (helps auto-categorize)', gCat, 1)}<label>Date format<select name="df"><option value="mdy">MM/DD/YYYY (US)</option><option value="dmy">DD/MM/YYYY</option></select></label></div>
     <label>Amounts are in<select name="mode"><option value="one" ${useSplit ? '' : 'selected'}>One column (negative = money out)</option><option value="two" ${useSplit ? 'selected' : ''}>Two columns (outflow and inflow)</option></select></label>
     <div class="row2">${colSel('amount', 'Amount column', g.amount >= 0 ? g.amount : 0, 1)}${colSel('out', 'Outflow column', g.out, 1)}${colSel('in', 'Inflow column', g.in, 1)}</div>
     <label class="inline"><input type="checkbox" name="flip"> Flip signs (some credit card files list purchases as positive)</label>
-    <label class="inline"><input type="checkbox" name="hdr" ${hasHeader ? 'checked' : ''}> First row is a header</label>
+    <label class="inline"><input type="checkbox" name="hdr" ${hasHeader ? 'checked' : ''}> First row is a header</label>${gStat >= 0 ? `<label class="inline"><input type="checkbox" name="skipPend" checked> Skip pending transactions (they come in once they post)</label><input type="hidden" name="stat" value="${gStat}">` : ''}
     <div class="prev"><table>${grid.slice(0, 6).map((r, i) => `<tr>${r.map(c => i === 0 && hasHeader ? `<th>${esc(c)}</th>` : `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>
     <div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">Import</button></div></form>`, d => d.querySelector('#mf').onsubmit = e => {
       e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const ci = k => +f[k];
-      const rows = []; for (const r of grid.slice(f.hdr ? 1 : 0)) { const date = E.parseDate(r[ci('date')], f.df); if (!date) continue; let amt = f.mode === 'two' ? (ci('in') >= 0 ? Math.abs(E.parseAmount(r[ci('in')]) || 0) : 0) - (ci('out') >= 0 ? Math.abs(E.parseAmount(r[ci('out')]) || 0) : 0) : E.parseAmount(r[ci('amount')]); if (isNaN(amt) || !amt) continue; if (f.flip) amt = -amt; rows.push({ date, amount: amt, payee: r[ci('payee')] || '', memo: ci('memo') >= 0 ? r[ci('memo')] || '' : '', bankCat: ci('bcat') >= 0 ? r[ci('bcat')] || '' : '' }) }
+      const rows = []; for (const r of grid.slice(f.hdr ? 1 : 0)) { if (f.skipPend && /pending/i.test(r[ci('stat')] || '')) continue; const date = E.parseDate(r[ci('date')], f.df); if (!date) continue; let amt = f.mode === 'two' ? (ci('in') >= 0 ? Math.abs(E.parseAmount(r[ci('in')]) || 0) : 0) - (ci('out') >= 0 ? Math.abs(E.parseAmount(r[ci('out')]) || 0) : 0) : E.parseAmount(r[ci('amount')]); if (isNaN(amt) || !amt) continue; if (f.flip) amt = -amt; rows.push({ date, amount: amt, payee: r[ci('payee')] || '', memo: ci('memo') >= 0 ? r[ci('memo')] || '' : '', bankCat: ci('bcat') >= 0 ? r[ci('bcat')] || '' : '' }) }
       closeModal(); finish(rows, f.acc);
     }, true);
   });
@@ -588,7 +619,7 @@ function saveTx(f, again) {
       if (r.to) { const otherId = wasOther || uid(); const [a, b] = E.transferPair(S, t, r.to.id, otherId); Object.assign(t, a); const old = S.txns.find(x => x.id === otherId); if (old) Object.assign(old, { ...b, cleared: old.cleared }); else S.txns.push(b) }
       else { if (wasOther) S.txns = S.txns.filter(x => x.id !== wasOther); delete t.transferAcct; delete t.transferId }
     }
-    if (id && !r.to) { const t = S.txns.find(x => x.id === id); if (t) { delete t.autoCat; saveTx.spread = spreadCat(t) } }
+    if (id) { const t = S.txns.find(x => x.id === id); if (t) { delete t.review; if (!r.to) { delete t.autoCat; saveTx.spread = spreadCat(t) } } }
     ui.edit = again ? 'new' : null;
   }, 'Saved');
   if (saveTx.spread) { toast(`Saved. Also categorized ${saveTx.spread} other transaction${saveTx.spread > 1 ? 's' : ''} from the same payee`, true); saveTx.spread = 0 }
@@ -609,6 +640,7 @@ const A = {
   clearSel: () => { ui.sel.clear(); render() }, unfocus: () => { ui.focus = null; ui.tEdit = null; closeSheet(); render() },
   pill: el => moveMoney(el.dataset.id), cover: el => moveMoney(el.dataset.id, 'cover'), activity: el => activityDialog(el.dataset.id),
   gotoUnc: () => { ui.quick = 'uncat'; go('acct/all') },
+  gotoReview: () => { ui.quick = 'unap'; go('acct/all') },
   assignMenu: () => { const ids = E.allCats(S, true).filter(c => !c.hidden).map(c => c.id); modal(`<h3>Assign ${fmt(L().m[ui.month].rta)}</h3><p class="muted" style="margin:0">Fill your categories automatically, then adjust by hand.</p>${aaBlock(ids)}<div class="btns"><button data-a="closeModal">Close</button></div>`) },
   fixNeg: () => { modal(`<h3>You assigned more than you have</h3><p class="muted" style="margin:0">Take ${fmt(-L().m[ui.month].rta)} back out of categories that have money (lower their Assigned amounts), or record income you've received.</p>${aaBlock(E.allCats(S, true).map(c => c.id), 'Quick fixes')}<div class="btns"><button data-a="closeModal">Close</button></div>`) },
   aa: el => { const ids = el.dataset.ids.split(','), m = ui.month; const r = E.autoAssign(S, L(), m, el.dataset.id, ids, today(), { up: E.upcoming(S, m, today()), cards: cardBals() }); closeModal(); commit(() => { const A2 = (S.assigned[m] ||= {}); for (const id in r) A2[id] = r[id] }, `${AA.find(x => x[0] === el.dataset.id)[1]}: updated ${Object.keys(r).length} categor${Object.keys(r).length === 1 ? 'y' : 'ies'}`) },
@@ -645,13 +677,18 @@ const A = {
   txSel: el => { const k = el.dataset.id; ui.txSel.has(k) ? ui.txSel.delete(k) : ui.txSel.add(k); render() },
   txSelAll: el => { if (el.checked) $$('tr.tx').forEach(r => ui.txSel.add(r.dataset.tx)); else ui.txSel.clear(); render() },
   bNone: () => { ui.txSel.clear(); render() },
-  bApprove: () => bulk(t => t.approved = true, 'Approved'), bClear: () => bulk(t => { if (t.cleared !== 'r') t.cleared = 'c' }, 'Marked cleared'), bUnclear: () => bulk(t => { if (t.cleared !== 'r') t.cleared = 'u' }, 'Marked uncleared'),
+  bApprove: () => bulk(t => { t.approved = true; delete t.review }, 'Approved'), bClear: () => bulk(t => { if (t.cleared !== 'r') t.cleared = 'c' }, 'Marked cleared'), bUnclear: () => bulk(t => { if (t.cleared !== 'r') t.cleared = 'u' }, 'Marked uncleared'),
   bDelete: () => { const n = ui.txSel.size; confirmBox(`Delete ${n} transaction${n > 1 ? 's' : ''}?`, 'You can undo this right after.', () => { commit(() => { const ids = new Set(ui.txSel); S.txns.filter(t => ids.has(t.id) && t.transferId).forEach(t => ids.add(t.transferId)); S.txns = S.txns.filter(t => !ids.has(t.id)); ui.txSel.clear() }, 'Deleted') }, 'Delete') },
-  approve: el => commit(() => S.txns.find(t => t.id === el.dataset.id).approved = true),
-  autoCatAll: () => { const sug = makeSuggester(S); let n = 0; const list = S.txns.filter(t => needsCat(t) && !t.splits && (ui.acct === 'all' || t.accountId === ui.acct)); const picks = list.map(t => [t.id, sug(t.payee, t.bankCat, t.importPayee)]).filter(x => x[1]); if (!picks.length) return toast('No matches yet. Categorize one, or add a category rule in Settings'); commit(() => { for (const [id, s] of picks) { const t = S.txns.find(x => x.id === id); t.catId = s.catId; t.autoCat = s.why; if (t.approved !== false) t.approved = false; n++ } }, `Categorized ${picks.length} of ${list.length}. Review and approve them`); ui.quick = 'unap'; render() },
-  addCatRule: () => { const m = $('#crMatch').value.trim(), c = $('#crCat').value; if (!m || !c) return toast('Fill in the text and pick a category'); commit(() => S.catRules.push({ match: m, catId: c }), 'Category rule added') },
+  approve: el => commit(() => { const t = S.txns.find(t => t.id === el.dataset.id); t.approved = true; delete t.review }),
+  autoCatAll: () => A.recheck(),
+  addCatRule: () => { const m = $('#crMatch').value.trim(), c = $('#crCat').value, mn = $('#crMin').value.replace(/[$,\s]/g, ''), mx = $('#crMax').value.replace(/[$,\s]/g, ''); if (!m || !c) return toast('Fill in the text and pick a category'); if ((mn && isNaN(+mn)) || (mx && isNaN(+mx))) return toast('Check the amounts');
+    const r = { match: m }; if (c.startsWith('acct:')) r.transferAcct = c.slice(5); else r.catId = c; if (c === 'rta') r.dir = 'in'; if (mn) r.min = +mn; if (mx) r.max = +mx;
+    commit(() => { S.catRules.unshift(r); recheck() }, 'Rule added and applied to transactions waiting for review') },
+  importRules: () => $('#rulesInput').click(),
+  clearRules: () => confirmBox('Remove all category rules?', 'Your categories and transactions stay as they are. You can undo right after.', () => commit(() => { S.catRules = [] }, 'Rules removed'), 'Remove all'),
   delCatRule: el => commit(() => S.catRules.splice(+el.dataset.id, 1)),
-  approveAll: () => commit(() => S.txns.forEach(t => { if (t.approved === false && (ui.acct === 'all' || t.accountId === ui.acct)) t.approved = true }), 'All approved'),
+  approveAll: () => commit(() => S.txns.forEach(t => { if (t.approved === false && (ui.acct === 'all' || t.accountId === ui.acct)) { t.approved = true; delete t.review } }), 'All accepted'),
+  recheck: () => { let r; commit(() => { r = recheck() }); toast(`${r.ok} sorted automatically, ${r.flagged} still need${r.flagged === 1 ? 's' : ''} you`); ui.quick = r.flagged ? 'unap' : 'all'; render() },
   clr: el => { const t = S.txns.find(x => x.id === el.dataset.id); if (t.cleared === 'r') return confirmBox('Unlock reconciled transaction?', 'This transaction was reconciled. Changing it may make your balance disagree with your bank.', () => commit(() => t.cleared = 'c'), 'Unlock', false); commit(() => t.cleared = t.cleared === 'c' ? 'u' : 'c') },
   flagCycle: el => commit(() => { const t = S.txns.find(x => x.id === el.dataset.id); const i = FLAGS.indexOf(t.flag); t.flag = i === FLAGS.length - 1 ? '' : FLAGS[i + 1] }),
   quick: el => { ui.quick = el.dataset.id; ui.limit = 200; render() }, moreTx: () => { ui.limit += 300; render() },
@@ -695,10 +732,14 @@ document.addEventListener('change', e => {
   else if (c === 'rCat') { ui.rCat = t.value; render() }
   else if (c === 'theme') { lsSet('eb-theme', t.value); try { localStorage.setItem('eb-theme', t.value) } catch (e) { } document.documentElement.dataset.theme = t.value === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t.value }
   else if (c === 'bars') commit(() => S.settings.bars = t.checked);
-  else if (c === 'bCat' && t.value) bulk(x => { if (!(x.transferAcct && onBudget(acct(x.transferAcct)))) { x.catId = t.value; delete x.splits; delete x.autoCat; x.approved = true } }, 'Categorized');
+  else if (c === 'autoApprove') commit(() => S.settings.autoApprove = t.checked);
+  else if (c === 'bCat' && t.value) bulk(x => { if (!(x.transferAcct && onBudget(acct(x.transferAcct)))) { x.catId = t.value; delete x.splits; delete x.autoCat; delete x.review; x.approved = true } }, 'Categorized');
   else if (c === 'bFlag' && t.value) bulk(x => x.flag = t.value === 'none' ? '' : t.value, 'Flag updated');
   else if (c === 'bMove' && t.value) bulk(x => { if (!x.transferAcct) x.accountId = t.value }, 'Moved');
   if (t.id === 'impInput' && t.files[0]) { importFile(t.files[0]); t.value = '' }
+  if (t.id === 'rulesInput' && t.files[0]) { const file = t.files[0]; t.value = ''; file.text().then(txt => { let pack; try { pack = JSON.parse(txt) } catch { return toast('That file is not valid JSON') } if (pack.kind !== 'envelope-rules') return toast('That is not a rules file');
+    let res, rv; try { commit(() => { res = applyRulePack(S, pack, uid); rv = recheck() }) } catch (e) { return toast(e.message) }
+    toast(`Added ${res.nRules} rules and ${res.nRen} renames${res.made.length ? `, ${res.made.length} new categories` : ''}${rv.ok + rv.flagged ? `. ${rv.ok} waiting transactions sorted, ${rv.flagged} still need review` : ''}`) }) }
   if (t.id === 'jsonInput' && t.files[0]) { t.files[0].text().then(x => { try { const o = JSON.parse(x); if (!o.groups || !o.txns || !o.accounts) throw 0; confirmBox('Restore this backup?', `It has ${o.accounts.length} accounts and ${o.txns.length} transactions, and replaces your current budget. You can undo right after.`, () => commit(() => S = normalize(o), 'Backup restored'), 'Restore') } catch (err) { toast('That backup could not be read') } }); t.value = '' }
   if (t.name === 'cat' && t.closest('#txf')) { $('#splits').hidden = t.value !== 'split'; if (t.value === 'split') splitLeft() }
   if (t.name === 'payee' && t.closest('#txf')) { const f = t.closest('#txf'); const sg = makeSuggester(S)(t.value.trim()); const mem = sg && sg.catId; if (mem && !f.cat.value && f.cat.querySelector(`option[value="${mem}"]`)) f.cat.value = mem }
@@ -800,4 +841,4 @@ $('#signin').addEventListener('click', async () => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 // roll the plan over to a new month if the app stays open past midnight
-setInterval(() => { if (!S) return; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before); sched() } }, 60 * 60 * 1000);
+setInterval(() => { if (!S) return; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before) } }, 60 * 60 * 1000);
