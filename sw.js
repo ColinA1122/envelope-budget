@@ -1,6 +1,6 @@
 // Envelope Budget service worker: lets the app open offline and install as an app.
-const V = 'envelope-v1';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
+const V = 'envelope-v3';
+const SHELL = ['./', './index.html', './styles.css', './app.js', './engine.js', './categorize.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)));
