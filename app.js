@@ -26,7 +26,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } cat
 
 // ---------- state ----------
 let S = null, ver = 0, Lc = null, Lver = -1, Lup = '';
-const ui = { route: 'plan', acct: 'all', month: curM(), sel: new Set(), focus: null, view: 'all', edit: null, editSched: null, q: '', quick: 'all', range: 'all', txSel: new Set(), reflect: 'breakdown', rrange: 'last6', limit: 200, collapsed: new Set(lsGet('eb-collapsed', [])), secClosed: new Set(lsGet('eb-sec', ['closed'])), tEdit: null, rOpen: null, rCat: 'all', catEdit: false, open: new Set(lsGet('eb-open', [])) };
+const ui = { route: 'plan', acct: 'all', month: curM(), sel: new Set(), focus: null, view: 'all', edit: null, editSched: null, q: '', quick: 'all', range: 'all', txSel: new Set(), reflect: 'months', rrange: 'last6', limit: 200, collapsed: new Set(lsGet('eb-collapsed', [])), secClosed: new Set(lsGet('eb-sec', ['closed'])), tEdit: null, rOpen: null, rCat: 'all', catEdit: false, open: new Set(lsGet('eb-open', [])) };
 const undo = [], redo = [];
 let user = null, metaRef = null, txCol = null, unsubs = [], gotMeta = false, gotTx = false, pending = 0, renderLater = false, lastSig = '';
 
@@ -366,7 +366,7 @@ function recheck(onlyIds) {
   autoFill(list); linkTransfers(list); return reviewImport(S, list, { autoApprove: autoApprove() });
 }
 const REASON = { nocat: 'b', new: 'w', changed: 'w', unusual: 'w', dupe: 'b' };
-document.head.insertAdjacentHTML('beforeend', `<style>.rvw{display:inline-block;font-size:11px;font-weight:600;line-height:16px;border-radius:5px;padding:0 5px;margin:1px 0 1px 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rvw.w{background:rgba(217,138,0,.16);color:#8a5600}.rvw.b{background:rgba(221,51,51,.14);color:#a32020}:root[data-theme=dark] .rvw.w{color:#f0b54a}:root[data-theme=dark] .rvw.b{color:#ff8a80}a.review .badge{margin-left:auto}.splits[hidden]{display:none}.sbody details.panel{display:block}details.sec-d>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;user-select:none}details.sec-d>summary::-webkit-details-marker{display:none}details.sec-d>summary::before{content:'▸';color:var(--dim);width:12px}details.sec-d[open]>summary::before{content:'▾'}details.sec-d>summary+*{margin-top:12px}details.sec-d>*+*{margin-top:12px}</style>`);
+document.head.insertAdjacentHTML('beforeend', `<style>.rvw{display:inline-block;font-size:11px;font-weight:600;line-height:16px;border-radius:5px;padding:0 5px;margin:1px 0 1px 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rvw.w{background:rgba(217,138,0,.16);color:#8a5600}.rvw.b{background:rgba(221,51,51,.14);color:#a32020}:root[data-theme=dark] .rvw.w{color:#f0b54a}:root[data-theme=dark] .rvw.b{color:#ff8a80}a.review .badge{margin-left:auto}.splits[hidden]{display:none}.rtabs{overflow-x:auto;scrollbar-width:none}.rtabs a{flex:none;white-space:nowrap}.hbar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 0;font-size:13px}.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .ht{height:12px;display:block}.hbar .ht i{display:block;height:100%;border-radius:0 4px 4px 0;min-width:2px}.hbar b{font-weight:600;min-width:5.5em;text-align:right}.sbody details.panel{display:block}details.sec-d>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;user-select:none}details.sec-d>summary::-webkit-details-marker{display:none}details.sec-d>summary::before{content:'▸';color:var(--dim);width:12px}details.sec-d[open]>summary::before{content:'▾'}details.sec-d>summary+*{margin-top:12px}details.sec-d>*+*{margin-top:12px}</style>`);
 const reviewPills = t => (t.review || []).filter(r => !(r.msg === 'No category found' && needsCat(t))).map(r => `<span class="rvw ${REASON[r.k] || 'w'}" title="${esc(r.msg)}">${esc(r.msg)}</span>`).join('');
 // after you pick a category for one transaction, give it to other uncategorized ones from the same payee
 function spreadCat(src) {
@@ -433,8 +433,10 @@ function rrange() {
 const monthsIn = (a, b) => { const r = []; for (let m = a; m <= b; m = addM(m, 1)) r.push(m); return r };
 const SER = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
 function vReflect() {
-  const tabs = [['breakdown', 'Spending Breakdown'], ['trends', 'Spending Trends'], ['networth', 'Net Worth'], ['ivx', 'Income v Expense'], ['aom', 'Age of Money']];
-  let h = `<div class="rtabs">${tabs.map(([k, l]) => `<a href="#reflect/${k}" class="${ui.reflect === k ? 'on' : ''}">${l}</a>`).join('')}</div><div class="rbody"><div class="toolbar" style="border:0;padding:0;background:none"><select data-c="rrange" style="width:auto">${RR.map(([k, l]) => `<option value="${k}" ${ui.rrange === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+  const tabs = [['months', 'This vs Last Month'], ['breakdown', 'Spending Breakdown'], ['trends', 'Spending Trends'], ['networth', 'Net Worth'], ['ivx', 'Income v Expense'], ['aom', 'Age of Money']];
+  let h = `<div class="rtabs">${tabs.map(([k, l]) => `<a href="#reflect/${k}" class="${ui.reflect === k ? 'on' : ''}">${l}</a>`).join('')}</div><div class="rbody">`;
+  if (ui.reflect === 'months') return h + rMonths() + '</div>';
+  h += `<div class="toolbar" style="border:0;padding:0;background:none"><select data-c="rrange" style="width:auto">${RR.map(([k, l]) => `<option value="${k}" ${ui.rrange === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
   const [from, to] = rrange(), months = monthsIn(from, to);
   if (ui.reflect === 'breakdown') h += rBreakdown(from, to, months);
   else if (ui.reflect === 'trends') h += rTrends(months);
@@ -457,6 +459,39 @@ function rBreakdown(from, to, months) {
   return `<div class="rgrid"><div class="panel"><span class="muted">Total spending</span><div class="hero num">${fmt(total)}</div><span class="muted">${fmt(Math.round(total / months.length))} average per month · ${months.length} month${months.length > 1 ? 's' : ''}</span>
   <svg class="chart" viewBox="0 0 220 220" style="max-width:300px;margin:12px auto 0" role="img" aria-label="Spending by category group">${arcs}<text x="110" y="106" text-anchor="middle" style="font-size:12px">Spending</text><text x="110" y="124" text-anchor="middle" style="font-size:14px;font-weight:700;fill:var(--ink)">${fmt(total).replace(/\.\d\d$/, '')}</text></svg></div>
   <div class="panel"><h3 style="margin-bottom:8px">By category group</h3><span class="muted">Click a group to see its categories.</span>${list}</div></div>`;
+}
+// donut of slices [{name, v, col}]
+function donut(slices, total, label) {
+  let a0 = -Math.PI / 2, arcs = ''; const R = 90, r = 58, cx = 110, cy = 110, gap = slices.length > 1 ? 0.02 : 0;
+  for (const s of slices) { const a1 = a0 + s.v / total * Math.PI * 2 - gap; const big = a1 - a0 > Math.PI ? 1 : 0; const p = (A, rad) => `${cx + rad * Math.cos(A)},${cy + rad * Math.sin(A)}`; arcs += slices.length === 1 ? `<circle cx="${cx}" cy="${cy}" r="${(R + r) / 2}" fill="none" stroke="${s.col}" stroke-width="${R - r}" data-tip="${esc(s.name)}\n${fmt(s.v)} · 100%"/>` : `<path d="M${p(a0, R)} A${R},${R} 0 ${big} 1 ${p(a1, R)} L${p(a1, r)} A${r},${r} 0 ${big} 0 ${p(a0, r)}Z" fill="${s.col}" data-tip="${esc(s.name)}\n${fmt(s.v)} · ${(s.v / total * 100).toFixed(1)}%"/>`; a0 = a1 + gap }
+  return `<svg class="chart" viewBox="0 0 220 220" style="max-width:260px;margin:8px auto 0" role="img" aria-label="${esc(label)}">${arcs}<text x="110" y="106" text-anchor="middle" style="font-size:12px">Spent</text><text x="110" y="124" text-anchor="middle" style="font-size:14px;font-weight:700;fill:var(--ink)">${fmt(total).replace(/\.\d\d$/, '')}</text></svg>`;
+}
+// Reflect default: last month and this month side by side, each with a pie (by group) and a bar chart (by category)
+function rMonths() {
+  const cur = curM(), prev = addM(cur, -1), ms = [prev, cur];
+  const sp = ms.map(m => E.spendingBy(S, m, m));
+  const catGroup = {}; for (const g of S.groups) for (const c of g.cats) catGroup[c.id] = g;
+  // one color per group, the same in both months (ranked by the two months together)
+  const gTot = {}; sp.forEach(o => { for (const id in o) if (o[id] > 0) { const g = catGroup[id]; const k = g ? g.id : '_unc'; gTot[k] = (gTot[k] || 0) + o[id] } });
+  const ranked = Object.keys(gTot).sort((a, b) => gTot[b] - gTot[a]), col = {}; ranked.forEach((k, i) => col[k] = i < 7 ? `var(${SER[i]})` : 'var(--sOther)');
+  const gName = k => k === '_unc' ? 'Uncategorized' : S.groups.find(g => g.id === k)?.name || 'Other';
+  // a shared scale so bar lengths compare across the two months
+  const top = sp.map(o => Object.entries(o).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]));
+  const maxV = Math.max(1, ...top.map(l => l[0]?.[1] || 0));
+  const legend = `<div class="legend" style="margin:0 0 14px">${ranked.slice(0, 7).map(k => `<span><i style="background:${col[k]}"></i>${esc(gName(k))}</span>`).join('')}${ranked.length > 7 ? '<span><i style="background:var(--sOther)"></i>Other</span>' : ''}</div>`;
+  const panel = (m, i) => {
+    const o = sp[i], list = top[i], total = list.reduce((s, [, v]) => s + v, 0);
+    const inc = S.txns.filter(t => ymOf(t.date) === m && onBudget(acct(t.accountId)) && t.payee !== 'Starting balance').reduce((s, t) => s + lines(t).filter(l => l.catId === 'rta').reduce((x, l) => x + l.amount, 0), 0);
+    const head = `<h3 style="margin:0">${monthName(m)}${m === cur ? ' <span class="muted" style="font-weight:400">· so far</span>' : ''}</h3><div class="hero num" style="margin-top:6px">${fmt(total)}</div><span class="muted">spent · ${fmt(inc)} income${inc ? ` · ${fmt(inc - total)} ${inc >= total ? 'left' : 'over'}` : ''}</span>`;
+    if (!total) return `<div class="panel">${head}<div class="empty">No spending yet.</div></div>`;
+    const byG = {}; for (const [id, v] of list) { const g = catGroup[id]; const k = g ? g.id : '_unc'; byG[k] = (byG[k] || 0) + v }
+    const slices = ranked.filter(k => byG[k]).map(k => ({ name: gName(k), v: byG[k], col: col[k] }));
+    const shown = list.slice(0, 10), rest = list.slice(10).reduce((s, [, v]) => s + v, 0);
+    const bars = shown.map(([id, v]) => { const g = catGroup[id], k = g ? g.id : '_unc'; return `<div class="hbar" data-tip="${esc(catName(id) || 'Uncategorized')}\n${fmt(v)} · ${(v / total * 100).toFixed(1)}%"><span class="hl">${esc(catName(id) || 'Uncategorized')}</span><span class="ht"><i style="width:${Math.max(1, v / maxV * 100)}%;background:${col[k]}"></i></span><b class="num">${fmt(v)}</b></div>` }).join('')
+      + (rest > 0 ? `<div class="hbar"><span class="hl muted">${list.length - 10} more categories</span><span class="ht"><i style="width:${Math.max(1, rest / maxV * 100)}%;background:var(--sOther)"></i></span><b class="num">${fmt(rest)}</b></div>` : '');
+    return `<div class="panel">${head}${donut(slices, total, 'Spending by group, ' + monthName(m))}<h4 style="margin:16px 0 8px">By category</h4>${bars}</div>`;
+  };
+  return legend + `<div class="rgrid">${ms.map(panel).join('')}</div>`;
 }
 const nice = (lo, hi) => { const span = Math.max(1, hi - lo), raw = span / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), st = [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= raw); const a = Math.floor(lo / st) * st, b = Math.ceil(hi / st) * st; const t = []; for (let v = a; v <= b + st / 2; v += st) t.push(v); return t };
 const short = c => { const v = Math.abs(c / 100); return (c < 0 ? '-' : '') + '$' + (v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k' : Math.round(v)) };
@@ -862,4 +897,4 @@ $('#signin').addEventListener('click', async () => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 // roll the plan over to a new month if the app stays open past midnight
-setInterval(() => { if (!S) return; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before) } }, 60 * 60 * 1000);
+setInterval(() => { if (!S) return; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before); sched() } }, 60 * 60 * 1000);
