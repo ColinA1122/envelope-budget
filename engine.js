@@ -245,7 +245,8 @@ export function autoAssign(S, L, m, opt, ids, today, extra) {
   const hist = (id, n, f) => { let s = 0, k = 0; for (let i = 1; i <= n; i++) { const mm = addM(m, -i); if (mm < L.first) break; s += f(mm, id); k++ } return k ? Math.round(s / k) : 0 };
   if (opt === 'underfunded') {
     let left = Math.max(0, L.m[m].rta);
-    const list = cats.map(c => ({ c, n: needOf(S, L, c, m, today, { ...extra, cardBalance: extra?.cards?.[c.id] }), due: goalOf(c)?.due || '9999' })).filter(x => x.n > 0).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : 0);
+    // like YNAB: overspending first, then whatever is due soonest
+    const list = cats.map(c => ({ c, n: needOf(S, L, c, m, today, { ...extra, cardBalance: extra?.cards?.[c.id] }), due: cell(L, m, c.id).available < 0 ? '0000' : dueDateOf(S, c, m, today) })).filter(x => x.n > 0).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : 0);
     for (const x of list) { const v = Math.min(x.n, left); if (v > 0) { res[x.c.id] = A(x.c.id) + v; left -= v } }
   }
   else if (opt === 'lastAssigned') for (const c of cats) res[c.id] = (S.assigned[prevM] || {})[c.id] || 0;
@@ -257,6 +258,30 @@ export function autoAssign(S, L, m, opt, ids, today, extra) {
   else if (opt === 'resetAssigned') for (const c of cats) res[c.id] = 0;
   for (const k in res) if (res[k] === A(k)) delete res[k];
   return res;
+}
+// when a category's money is next needed in month m (YYYY-MM-DD). Used to fill the soonest bills first when money is short.
+export function dueDateOf(S, c, m, today) {
+  const end = `${m}-${pad(lastDay(m))}`, from = today && ymOf(today) === m ? today : `${m}-01`;
+  const day = d => `${m}-${pad(Math.min(d, lastDay(m)))}`;
+  const g = goalOf(c);
+  if (g && c.snooze !== m) {
+    if (g.kind === 'monthly' || (g.kind === 'payoff' && g.day)) return g.day ? day(g.day) : end;
+    if (g.kind === 'weekly') { for (let d = from; ymOf(d) === m; d = addDays(d, 1)) if (parseD(d).getDay() === (g.wd ?? 0)) return d; return end }
+    if (g.due) {
+      const interval = g.kind === 'yearly' ? 12 * (g.every || 1) : g.repeat === 'monthly' ? (g.every || 1) : g.repeat === 'yearly' ? 12 * (g.every || 1) : 0;
+      let D = ymOf(g.due); if (interval) while (D < m) D = addM(D, interval);
+      return D === m ? day(+g.due.slice(8, 10) || 31) : D < m ? `${m}-01` : `${D}-${g.due.slice(8, 10) || '28'}`;
+    }
+    return end;
+  }
+  // no target: the next scheduled payment for this category this month
+  let best = null;
+  for (const s of S.scheduled || []) {
+    if (!lines(s).some(l => l.catId === c.id && l.amount < 0)) continue;
+    let d = s.date, guard = 0; while (d && d < from && guard++ < 400) d = nextDate(d, s.freq, s.dom);
+    if (d && ymOf(d) === m && (!best || d < best)) best = d;
+  }
+  return best || end;
 }
 export function allCats(S, includeCC) {
   const r = S.groups.flatMap(g => g.cats.map(c => ({ ...c, group: g.id })));
@@ -330,8 +355,11 @@ export const cleanPayee = s => (s || '').replace(/\s+/g, ' ').trim();
 // rows: [{date,amount,payee,memo,fitid}] -> {add:[txns], matched:n, dupes:n}
 export function planImport(S, accountId, rows) {
   const mine = S.txns.filter(t => t.accountId === accountId);
-  const ids = new Set(mine.map(t => t.importId).filter(Boolean));
+  const ids = new Set(mine.flatMap(t => [t.importId, t.importAlt]).filter(Boolean));
   const free = mine.filter(t => !t.importId);
+  // the same transaction can arrive from a bank file and from SimpleFIN; match them across sources (same amount, within 3 days)
+  const src = id => /^f:sf:/.test(id || '') ? 'sf' : 'file';
+  const other = mine.filter(t => t.importId && !t.importAlt);
   const seen = {}; const add = [], match = []; let dupes = 0;
   const memory = payeeMemory(S);
   for (const r of rows) {
@@ -340,6 +368,8 @@ export function planImport(S, accountId, rows) {
     if (ids.has(importId)) { dupes++; continue }
     const i = free.findIndex(t => t.amount === r.amount && Math.abs(daysBetween(t.date, r.date)) <= 10);
     if (i >= 0) { match.push({ id: free[i].id, importId }); free.splice(i, 1); continue }
+    let j = -1, best = 99; other.forEach((t, k) => { const dd = Math.abs(daysBetween(t.date, r.date)); if (t.amount === r.amount && src(t.importId) !== src(importId) && dd <= 3 && dd < best) { j = k; best = dd } });
+    if (j >= 0) { match.push({ id: other[j].id, importId, alt: true }); other.splice(j, 1); continue }
     const payee = applyRules(S, cleanPayee(r.payee));
     const mem = memory[payee.toLowerCase()];
     add.push({ id: uid(), date: r.date, accountId, payee, memo: r.memo || '', amount: r.amount, catId: mem ? mem : null, cleared: 'c', approved: false, flag: '', importId, importPayee: r.payee });
