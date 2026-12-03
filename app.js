@@ -299,7 +299,7 @@ function vAccount() {
   const cols = 9 + (all ? 1 : 0) + (all ? 0 : 1);
   let h = `<div class="ahead"><div><h1>${all ? 'All Accounts' : esc(a.name)} ${all ? '' : `<button class="ghost" data-a="editAcct" data-id="${a.id}" aria-label="Edit account">✎</button>`}</h1><span class="muted">${all ? `${ids.length} open accounts` : `${normType(a.type)}${onBudget(a) ? '' : ' · tracking'}${a.lastReconciled ? ' · Last reconciled ' + fmtDate(a.lastReconciled) : ''}${a.closed ? ' · closed' : ''}`}</span></div>
   <div class="bals"><div><span>Cleared Balance</span><b class="${cl < 0 ? 'neg' : ''}">${fmt(cl)}</b></div><i>+</i><div><span>Uncleared Balance</span><b class="${un < 0 ? 'neg' : ''}">${fmt(un)}</b></div><i>=</i><div><span>Working Balance</span><b class="${cl + un < 0 ? 'neg' : ''}">${fmt(cl + un)}</b></div>${all ? '' : '<button data-a="reconcile">Reconcile</button>'}</div></div>
-  <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><button data-a="importFile">Import File</button><input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt" hidden>
+  <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><button data-a="importFile">Import File</button><input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt,.json" hidden>
   <span class="sp"></span>${[['all', 'All'], ['uncl', `Uncleared${nUncl ? ' ' + nUncl : ''}`], ['unap', `Needs review${nUnap ? ' ' + nUnap : ''}`], ['uncat', `Needs category${nUncat ? ' ' + nUncat : ''}`], ['flag', 'Flagged']].map(([k, l]) => `<button class="chip ${ui.quick === k ? 'on' : ''}" data-a="quick" data-id="${k}">${l}</button>`).join('')}
   <select data-c="range" style="width:auto;min-height:30px">${[['all', 'All dates'], ['thisMonth', 'This month'], ['last3', 'Last 3 months'], ['thisYear', 'This year'], ['lastYear', 'Last year']].map(([k, l]) => `<option value="${k}" ${ui.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <input data-q="1" id="search" placeholder="Search…" value="${esc(ui.q)}" style="width:170px;min-height:30px"></div>`;
@@ -327,7 +327,7 @@ function vAccount() {
     <td class="amt num">${fmt(t.amount)}</td><td class="clrc">${t.approved === false ? `<button class="chip" data-a="approve" data-id="${t.id}">${t.review ? 'Accept' : 'Approve'}</button> ` : ''}<button class="clr ${t.cleared === 'c' ? 'c' : t.cleared === 'r' ? 'r' : ''}" data-a="clr" data-id="${t.id}" title="${t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared'}">${t.cleared === 'r' ? '🔒' : 'C'}</button></td></tr>`;
   }
   h += '</tbody></table>';
-  if (!list.length && ui.edit !== 'new') h += `<div class="empty">${base.length ? 'No transactions match.' : 'No transactions yet. Add one, or import a file from your bank (CSV, OFX or QFX).'}</div>`;
+  if (!list.length && ui.edit !== 'new') h += `<div class="empty">${base.length ? 'No transactions match.' : 'No transactions yet. Add one, or import a file from your bank (CSV, OFX, QFX or JSON).'}</div>`;
   if (list.length > ui.limit) h += `<button class="more" data-a="moreTx">Show more (${list.length - ui.limit} more)</button>`;
   return h;
 }
@@ -578,10 +578,16 @@ function reconcile() {
 function importFile(file) {
   const accId = ui.acct !== 'all' ? ui.acct : null;
   file.text().then(text => {
-    const isOfx = /<OFX>|<STMTTRN>/i.test(text);
-    const accSel = `<label>Import into<select name="acc">${S.accounts.filter(a => !a.closed).map(a => `<option value="${a.id}" ${a.id === accId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
-    const finish = (rows, acc) => { const p = E.planImport(S, acc, rows); if (!p.add.length && !p.match.length) { toast(p.dupes ? 'Everything in that file was already imported' : 'No transactions found'); return } autoFill(p.add, rows); let rv = { ok: 0, flagged: 0 }; commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add); linkTransfers(p.add); rv = reviewImport(S, p.add, { autoApprove: autoApprove() }) }); toast(`Imported ${p.add.length}: ${rv.ok} ${autoApprove() ? 'approved automatically' : 'categorized'}, ${rv.flagged} need${rv.flagged === 1 ? 's' : ''} your review${p.match.length ? `. Matched ${p.match.length}` : ''}${p.dupes ? `. Skipped ${p.dupes} already imported` : ''}`); ui.quick = rv.flagged ? 'unap' : 'all'; go('acct/' + acc) };
-    if (isOfx) { const rows = E.parseOFX(text); return modal(`<h3>Import ${rows.length} transactions</h3><form id="mf" class="tf">${accSel}<div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">Import</button></div></form>`, d => d.querySelector('#mf').onsubmit = e => { e.preventDefault(); const acc = e.target.acc.value; closeModal(); finish(rows, acc) }) }
+    const isOfx = /<OFX>|<STMTTRN>/i.test(text), jsonRows = /^\s*[[{]/.test(text) ? E.parseBankJSON(text) : null;
+    const open = S.accounts.filter(a => !a.closed), acc0 = accId || open[0]?.id;
+    // a starting balance already counts everything before it: by default, import only what came after
+    const fromFor = id => { const sb = S.txns.filter(t => t.accountId === id && t.payee === 'Starting balance').map(t => t.date).sort()[0]; return sb ? E.addDays(sb, 1) : '' };
+    const accSel = `<label>Import into<select name="acc">${open.map(a => `<option value="${a.id}" ${a.id === acc0 ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+      <label>Only transactions on or after<input type="date" name="from" value="${fromFor(acc0)}"></label><p class="muted" style="margin:-4px 0 0;font-size:12px">Set to the day after your starting balance, which already includes everything before it. Clear it to import the whole file.</p>`;
+    const bindAcc = d => { const f = d.querySelector('#mf'); f.acc.onchange = () => { f.from.value = fromFor(f.acc.value) } };
+    const finish = (all, acc, from) => { const rows = from ? all.filter(r => r.date >= from) : all; const early = all.length - rows.length; if (!rows.length) { toast(early ? `All ${early} transactions are before ${fmtDate(from)}` : 'No transactions found'); return } const p = E.planImport(S, acc, rows); if (!p.add.length && !p.match.length) { toast(p.dupes ? 'Everything in that file was already imported' : 'No transactions found'); return } autoFill(p.add, rows); let rv = { ok: 0, flagged: 0 }; commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add); linkTransfers(p.add); rv = reviewImport(S, p.add, { autoApprove: autoApprove() }) }); toast(`Imported ${p.add.length}: ${rv.ok} ${autoApprove() ? 'approved automatically' : 'categorized'}, ${rv.flagged} need${rv.flagged === 1 ? 's' : ''} your review${p.match.length ? `. Matched ${p.match.length}` : ''}${p.dupes ? `. Skipped ${p.dupes} already imported` : ''}${early ? `. Left out ${early} from before ${fmtDate(from)}` : ''}`); ui.quick = rv.flagged ? 'unap' : 'all'; go('acct/' + acc) };
+    if (isOfx || jsonRows) { const rows = jsonRows || E.parseOFX(text); if (!rows.length) return toast('No transactions found in that file'); return modal(`<h3>Import ${rows.length} transactions</h3><form id="mf" class="tf">${accSel}<div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">Import</button></div></form>`, d => { bindAcc(d); d.querySelector('#mf').onsubmit = e => { e.preventDefault(); const acc = e.target.acc.value, from = e.target.from.value; closeModal(); finish(rows, acc, from) } }) }
+    if (/^\s*[[{]/.test(text)) return toast("That JSON file doesn't look like a bank export");
     const grid = E.parseCSV(text); if (!grid.length) return toast('That file is empty');
     const hasHeader = grid[0].some(c => /[a-z]/i.test(c) && !/^-?\$?[\d,.]+$/.test(c) && !E.parseDate(c));
     const head = hasHeader ? grid[0] : grid[0].map((_, i) => 'Column ' + (i + 1)); const g = E.guessColumns(head);
@@ -596,8 +602,8 @@ function importFile(file) {
     <div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">Import</button></div></form>`, d => d.querySelector('#mf').onsubmit = e => {
       e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); const ci = k => +f[k];
       const rows = []; for (const r of grid.slice(f.hdr ? 1 : 0)) { if (f.skipPend && /pending/i.test(r[ci('stat')] || '')) continue; const date = E.parseDate(r[ci('date')], f.df); if (!date) continue; let amt = f.mode === 'two' ? (ci('in') >= 0 ? Math.abs(E.parseAmount(r[ci('in')]) || 0) : 0) - (ci('out') >= 0 ? Math.abs(E.parseAmount(r[ci('out')]) || 0) : 0) : E.parseAmount(r[ci('amount')]); if (isNaN(amt) || !amt) continue; if (f.flip) amt = -amt; rows.push({ date, amount: amt, payee: r[ci('payee')] || '', memo: ci('memo') >= 0 ? r[ci('memo')] || '' : '', bankCat: ci('bcat') >= 0 ? r[ci('bcat')] || '' : '' }) }
-      closeModal(); finish(rows, f.acc);
-    }, true);
+      closeModal(); finish(rows, f.acc, f.from);
+    }, true); bindAcc($('#dlg'));
   });
 }
 
@@ -856,4 +862,4 @@ $('#signin').addEventListener('click', async () => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 // roll the plan over to a new month if the app stays open past midnight
-setInterval(() => { if (!S) return; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before); sched() } }, 60 * 60 * 1000);
+setInterval(() => { if (!S) return; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before) } }, 60 * 60 * 1000);
