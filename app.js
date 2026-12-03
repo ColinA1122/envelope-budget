@@ -4,6 +4,7 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRe
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, onSnapshot, writeBatch } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js';
 import * as E from './engine.js';
 import * as SF from './simplefin.js';
+import { findRecurring } from './recurring.js';
 import { makeSuggester, normPayee, reviewImport, applyRulePack, ruleText, ruleAccount } from './categorize.js';
 const { fmt, ymOf, addM, uid, monthName, cell, isCredit, onBudget, ccId, isCC, normType, lines } = E;
 
@@ -374,6 +375,7 @@ function recheck(onlyIds) {
 const REASON = { nocat: 'b', new: 'w', changed: 'w', unusual: 'w', dupe: 'b' };
 document.head.insertAdjacentHTML('beforeend', `<style>.fillb{font-size:11.5px;font-weight:600;padding:1px 8px;min-height:0;line-height:18px;border-radius:999px;margin:3px 0 0 6px;background:rgba(210,174,92,.18);border:1px solid rgba(210,174,92,.55);color:inherit;vertical-align:middle;white-space:nowrap}.gl+.fillb{margin-left:0}.cn+.fillb,.bar+.fillb{margin-left:0}.gh .fillb{margin:0 0 0 auto}.fillb:hover{background:rgba(210,174,92,.32)}.rtab{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.rta .fillall{font-weight:600}.rta .fillall b{display:inline;font-size:inherit}@media(max-width:760px){.rta{flex-wrap:wrap}.rtab{flex:1 1 100%;justify-content:stretch}.rtab button{flex:1 1 auto}.fillall .lg{display:none}.gh .fillb{display:none}}</style>`);
 document.head.insertAdjacentHTML('beforeend', `<style>.rvw{display:inline-block;font-size:11px;font-weight:600;line-height:16px;border-radius:5px;padding:0 5px;margin:1px 0 1px 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rvw.w{background:rgba(217,138,0,.16);color:#8a5600}.rvw.b{background:rgba(221,51,51,.14);color:#a32020}:root[data-theme=dark] .rvw.w{color:#f0b54a}:root[data-theme=dark] .rvw.b{color:#ff8a80}a.review .badge{margin-left:auto}.splits[hidden]{display:none}.rtabs{overflow-x:auto;scrollbar-width:none}.rtabs a{flex:none;white-space:nowrap}.hbar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 0;font-size:13px}.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .ht{height:12px;display:block}.hbar .ht i{display:block;height:100%;border-radius:0 4px 4px 0;min-width:2px}.hbar b{font-weight:600;min-width:5.5em;text-align:right}.sbody details.panel{display:block}details.sec-d>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;user-select:none}details.sec-d>summary::-webkit-details-marker{display:none}details.sec-d>summary::before{content:'▸';color:var(--dim);width:12px}details.sec-d[open]>summary::before{content:'▾'}details.sec-d>summary+*{margin-top:12px}details.sec-d>*+*{margin-top:12px}</style>`);
+document.head.insertAdjacentHTML('beforeend', `<style>.bill{display:grid;grid-template-columns:minmax(0,1fr) auto auto 30px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line2)}.bill:last-child{border-bottom:0}.bill .bname{overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;text-align:left;min-width:0;padding:0;background:none;border:0;color:inherit;cursor:pointer}.bill .bname span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bill .bname b{font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bill .bname span,.bill .bamt span,.bill .bdue span{font-size:12px}.bill .bamt,.bill .bdue{display:flex;flex-direction:column;align-items:flex-end;white-space:nowrap}.bill .bdue{min-width:7.5em}.bill .soon{color:#a87a12;font-weight:600;font-size:12px}.bill.dim{opacity:.6}.bill .bx{min-height:0;padding:2px 6px;font-size:13px}@media(max-width:760px){.bill{grid-template-columns:minmax(0,1fr) auto 26px}.bill .bdue{grid-column:1/3;grid-row:2;flex-direction:row;gap:8px;align-items:center;margin-top:-6px;min-width:0}.bill .bx{grid-column:3;grid-row:1}}</style>`);
 const reviewPills = t => (t.review || []).filter(r => !(r.msg === 'No category found' && needsCat(t))).map(r => `<span class="rvw ${REASON[r.k] || 'w'}" title="${esc(r.msg)}">${esc(r.msg)}</span>`).join('');
 // after you pick a category for one transaction, give it to other uncategorized ones from the same payee
 function spreadCat(src) {
@@ -440,9 +442,10 @@ function rrange() {
 const monthsIn = (a, b) => { const r = []; for (let m = a; m <= b; m = addM(m, 1)) r.push(m); return r };
 const SER = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
 function vReflect() {
-  const tabs = [['months', 'This vs Last Month'], ['breakdown', 'Spending Breakdown'], ['trends', 'Spending Trends'], ['networth', 'Net Worth'], ['ivx', 'Income v Expense'], ['aom', 'Age of Money']];
+  const tabs = [['months', 'This vs Last Month'], ['breakdown', 'Spending Breakdown'], ['trends', 'Spending Trends'], ['networth', 'Net Worth'], ['ivx', 'Income v Expense'], ['bills', 'Bills & Subscriptions'], ['aom', 'Age of Money']];
   let h = `<div class="rtabs">${tabs.map(([k, l]) => `<a href="#reflect/${k}" class="${ui.reflect === k ? 'on' : ''}">${l}</a>`).join('')}</div><div class="rbody">`;
   if (ui.reflect === 'months') return h + rMonths() + '</div>';
+  if (ui.reflect === 'bills') return h + rBills() + '</div>';
   h += `<div class="toolbar" style="border:0;padding:0;background:none"><select data-c="rrange" style="width:auto">${RR.map(([k, l]) => `<option value="${k}" ${ui.rrange === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
   const [from, to] = rrange(), months = monthsIn(from, to);
   if (ui.reflect === 'breakdown') h += rBreakdown(from, to, months);
@@ -499,6 +502,24 @@ function rMonths() {
     return `<div class="panel">${head}${donut(slices, total, 'Spending by group, ' + monthName(m))}<h4 style="margin:16px 0 8px">By category</h4>${bars}</div>`;
   };
   return legend + `<div class="rgrid">${ms.map(panel).join('')}</div>`;
+}
+// Reflect: recurring bills and subscriptions found in your transaction history
+function rBills() {
+  const r = findRecurring(S, today(), S.settings.notBills || []);
+  const dueTxt = x => { const d = E.daysBetween(today(), x.next); return d < 0 ? `due ${fmtDate(x.next)} · ${-d} day${d === -1 ? '' : 's'} late` : d === 0 ? 'due today' : d <= 7 ? `due in ${d} day${d === 1 ? '' : 's'}` : `next ${fmtDate(x.next)}` };
+  const row = (x, opts = {}) => `<div class="bill ${opts.dim ? 'dim' : ''}"><button class="bname link" data-a="billTx" data-id="${esc(x.payee)}" title="Paid ${x.count} times${acct(x.accountId) ? ' from ' + esc(acct(x.accountId).name) : ''}. Tap to see them."><b>${esc(x.payee)}</b><span class="muted">${esc(x.catName || 'No category')} · ${esc(x.cadenceLabel)}</span></button>
+    <div class="bamt"><b class="num">${fmt(x.amount)}</b>${x.varies ? `<span class="muted">${fmt(x.low)}–${fmt(x.high)}</span>` : ''}</div>
+    <div class="bdue"><span class="${opts.dim ? 'muted' : E.daysBetween(today(), x.next) <= 3 ? 'soon' : 'muted'}">${opts.dim ? 'last paid ' + fmtDate(x.lastDate) : dueTxt(x)}</span>${x.cadence !== 'monthly' ? `<span class="muted">${fmt(x.monthly)}/mo</span>` : ''}</div>
+    <button class="ghost bx" data-a="${opts.hidden ? 'unhideBill' : 'notBill'}" data-id="${esc(x.key)}" title="${opts.hidden ? 'Show again' : 'Not a bill: hide it'}">${opts.hidden ? 'Show' : '✕'}</button></div>`;
+  const sect = (title, list, note) => list.length ? `<div class="panel"><div class="btns" style="justify-content:space-between;margin:0 0 6px"><h3 style="margin:0">${title}</h3><b class="num">${fmt(list.reduce((s, x) => s + x.monthly, 0))}/mo</b></div>${note ? `<span class="muted">${note}</span>` : ''}${list.map(x => row(x)).join('')}</div>` : '';
+  const bills = r.items.filter(x => x.kind === 'bill'), subs = r.items.filter(x => x.kind === 'sub');
+  const soon = r.items.filter(x => { const d = E.daysBetween(today(), x.next); return d >= 0 && d <= 7 }).reduce((s, x) => s + x.amount, 0);
+  if (!r.items.length && !r.stopped.length && !r.hidden.length) return '<div class="panel empty">No repeating charges found yet. Once a payee has charged you on a regular schedule (for example two or more months in a row), it shows up here.</div>';
+  return `<div class="panel"><span class="muted">Recurring bills and subscriptions</span><div class="hero num">${fmt(r.monthly)}<span class="muted" style="font-size:16px;font-weight:500"> / month</span></div><span class="muted">${r.items.length} found in your transactions · ${fmt(r.monthly * 12)} a year${soon ? ` · ${fmt(soon)} due in the next 7 days` : ''}</span></div>
+  <div class="rgrid" style="margin-top:18px">${sect('Bills', bills)}${sect('Subscriptions', subs)}</div>
+  ${r.stopped.length ? `<div class="panel" style="margin-top:18px"><h3 style="margin:0 0 4px">Possibly cancelled</h3><span class="muted">These used to repeat but haven't charged you when expected. Not counted in the total.</span>${r.stopped.map(x => row(x, { dim: 1 })).join('')}</div>` : ''}
+  <p class="muted pad" style="padding-top:12px">Found automatically from charges that repeat on a schedule at about the same amount. Tap a name to see its transactions. Tap ✕ on anything that isn't a bill.${r.hidden.length ? ` <button class="link" data-a="showHiddenBills">${ui.billsHidden ? 'Hide' : 'Show'} ${r.hidden.length} hidden</button>` : ''}</p>
+  ${ui.billsHidden && r.hidden.length ? `<div class="panel">${r.hidden.map(x => row(x, { dim: 1, hidden: 1 })).join('')}</div>` : ''}`;
 }
 const nice = (lo, hi) => { const span = Math.max(1, hi - lo), raw = span / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), st = [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= raw); const a = Math.floor(lo / st) * st, b = Math.ceil(hi / st) * st; const t = []; for (let v = a; v <= b + st / 2; v += st) t.push(v); return t };
 const short = c => { const v = Math.abs(c / 100); return (c < 0 ? '-' : '') + '$' + (v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k' : Math.round(v)) };
@@ -842,6 +863,10 @@ const A = {
   quick: el => { ui.quick = el.dataset.id; ui.limit = 200; render() }, moreTx: () => { ui.limit += 300; render() },
   reconcile, importFile: () => $('#impInput').click(),
   // reflect
+  notBill: el => commit(() => { const s = S.settings; s.notBills = [...new Set([...(s.notBills || []), el.dataset.id])] }, 'Hidden from Bills & Subscriptions'),
+  unhideBill: el => commit(() => { S.settings.notBills = (S.settings.notBills || []).filter(k => k !== el.dataset.id) }, 'Shown again'),
+  showHiddenBills: () => { ui.billsHidden = !ui.billsHidden; render() },
+  billTx: el => { ui.q = el.dataset.id; ui.quick = 'all'; ui.range = 'all'; go('acct/all') },
   rOpen: el => { ui.rOpen = ui.rOpen === el.dataset.id ? null : el.dataset.id; render() },
   // settings
   signout: () => signOut(auth),
