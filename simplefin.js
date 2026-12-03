@@ -38,8 +38,8 @@ export function splitAccess(accessUrl) {
 const epoch = d => Math.floor(new Date(d + 'T00:00:00').getTime() / 1000);
 export const dateOf = sec => { const d = new Date(sec * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` };
 
-// GET /accounts. SimpleFIN allows at most 90 days per request and asks apps to stay under ~24 requests a day,
-// so a longer range is split into 90-day pieces and merged.
+// GET /accounts. SimpleFIN recommends at most 45 days per request and asks apps to stay under ~24 requests a day,
+// so a longer range is split into 45-day pieces and merged.
 // opts: { start: 'YYYY-MM-DD', end?: 'YYYY-MM-DD', balancesOnly?: bool, accounts?: [ids] }
 export async function fetchAccounts(accessUrl, opts = {}, fetchFn = fetch) {
   const { base, auth } = splitAccess(accessUrl);
@@ -60,7 +60,7 @@ export async function fetchAccounts(accessUrl, opts = {}, fetchFn = fetch) {
   const today = dateOf(Date.now() / 1000), end = opts.end || null;
   const chunks = [];
   if (!opts.start || opts.balancesOnly) chunks.push([opts.start || null, end]);
-  else { let s = opts.start; const stop = end || addDay(today, 1); while (s < stop) { const e = minD(addDay(s, 89), stop); chunks.push([s, e]); s = e } }
+  else { let s = opts.start; const stop = end || addDay(today, 1); while (s < stop) { const e = minD(addDay(s, 45), stop); chunks.push([s, e]); s = e } }
   const out = { accounts: [], errors: [], connections: [] }, byId = new Map();
   for (const [s, e] of chunks) {
     const j = await get(s, e);
