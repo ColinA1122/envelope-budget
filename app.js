@@ -1,4 +1,4 @@
-// Envelope Budget app: UI + Firebase sync. Budget math lives in engine.js.
+// OTTO (Envelope Budget) app: UI + Firebase sync. Budget math lives in engine.js.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, onSnapshot, writeBatch } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js';
@@ -50,6 +50,8 @@ function normalize(o) {
   o.accounts ||= []; o.groups ||= []; o.assigned ||= {}; o.txns ||= [];
   o.scheduled ||= []; o.monthNotes ||= {}; o.ccMeta ||= {}; o.payeeRules ||= []; o.catRules ||= []; o.flagNames ||= {}; o.moves ||= []; o.settings ||= {};
   for (const g of o.groups) g.cats ||= [];
+  // "Starting balance" is matched exactly elsewhere, so fix any other capitalization
+  for (const t of o.txns) if (t.payee !== 'Starting balance' && /^\s*starting balance\s*$/i.test(t.payee || '')) t.payee = 'Starting balance';
   return o;
 }
 const metaOf = o => { const { txns, ...rest } = o; return rest };
@@ -117,7 +119,7 @@ function vSide() {
   const nav = (h, label, i, on) => `<a href="#${h}" class="${on ? 'on' : ''}"><svg viewBox="0 0 24 24">${ico[i]}</svg>${label}</a>`;
   const secs = [['cash', 'Cash', a => onBudget(a) && !isCredit(a) && !a.closed], ['credit', 'Credit', a => isCredit(a) && !a.closed], ['tracking', 'Tracking', a => !onBudget(a) && !a.closed], ['closed', 'Closed', a => a.closed]];
   const unap = id => S.txns.filter(t => t.accountId === id && t.approved === false).length;
-  let h = `<div class="brand"><img src="icon.svg" alt=""><div><b>Envelope Budget</b><small class="sync" data-sync></small></div></div>
+  let h = `<div class="brand"><img src="icon.svg" alt=""><div><b>OTTO</b><small class="sync" data-sync></small></div></div>
   ${nav('plan', 'Plan', 'plan', ui.route === 'plan')}${nav('reflect', 'Reflect', 'reflect', ui.route === 'reflect')}${nav('acct/all', 'All Accounts', 'all', ui.route === 'acct' && ui.acct === 'all')}${(() => { const n = S.txns.filter(t => t.approved === false && acct(t.accountId)).length; return n ? `<a href="#acct/all" class="review" data-a="gotoReview"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>Needs review<span class="badge">${n}</span></a>` : '' })()}`;
   for (const [k, label, f] of secs) {
     const list = S.accounts.filter(f); if (!list.length) continue;
@@ -737,7 +739,7 @@ function readTxForm(f) {
   const o = Object.fromEntries(new FormData(f)); const out = parse(o.out) || 0, inn = parse(o.in) || 0;
   if (isNaN(out) || isNaN(inn)) { toast('Check the amounts'); return null }
   const amount = inn - out; if (!amount) { toast('Enter an outflow or inflow'); return null }
-  const payee = (o.payee || '').trim(); const tm = payee.match(/^Transfer\s*:\s*(.+)$/i);
+  const payee = /^starting balance$/i.test((o.payee || '').trim()) ? 'Starting balance' : (o.payee || '').trim(); const tm = payee.match(/^Transfer\s*:\s*(.+)$/i);
   const to = o.xfer ? S.accounts.find(a => a.id === o.xfer && a.id !== o.acc) || null : tm ? S.accounts.find(a => a.name.toLowerCase() === tm[1].trim().toLowerCase() && a.id !== o.acc) : null;
   if (tm && !to && !o.xfer) { toast('Pick an account to transfer to'); return null }
   if (!payee && !to) { toast('Enter a payee'); return null }
@@ -846,8 +848,8 @@ const A = {
   renamePayee: el => { const p = el.dataset.id; ask('Rename payee', [{ label: 'New name', name: 'n', value: p, req: 1 }], o => commit(() => S.txns.forEach(t => { if (t.payee === p && !t.transferAcct) t.payee = o.n.trim() }), 'Payee renamed')) },
   addRule: () => { const m = $('#ruleMatch').value.trim(), t = $('#ruleTo').value.trim(); if (!m || !t) return toast('Fill in both boxes'); commit(() => S.payeeRules.push({ match: m, to: t }), 'Rule added') },
   delRule: el => commit(() => S.payeeRules.splice(+el.dataset.id, 1)),
-  exportJson: () => download(`envelope-budget-backup-${today()}.json`, JSON.stringify(S, (k, v) => k === 'access' ? undefined : v), 'application/json'),
-  exportCsv: () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const rows = [['Account', 'Date', 'Payee', 'Category Group', 'Category', 'Memo', 'Outflow', 'Inflow', 'Cleared', 'Flag']]; for (const t of [...S.txns].sort((a, b) => a.date < b.date ? -1 : 1)) for (const l of lines(t)) rows.push([acct(t.accountId)?.name, t.date, t.payee, groupOf(l.catId)?.name || '', catName(l.catId), l.memo || t.memo, l.amount < 0 ? dec(-l.amount) : '', l.amount > 0 ? dec(l.amount) : '', t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared', t.flag || '']); download(`envelope-budget-transactions-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv') },
+  exportJson: () => download(`otto-backup-${today()}.json`, JSON.stringify(S, (k, v) => k === 'access' ? undefined : v), 'application/json'),
+  exportCsv: () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const rows = [['Account', 'Date', 'Payee', 'Category Group', 'Category', 'Memo', 'Outflow', 'Inflow', 'Cleared', 'Flag']]; for (const t of [...S.txns].sort((a, b) => a.date < b.date ? -1 : 1)) for (const l of lines(t)) rows.push([acct(t.accountId)?.name, t.date, t.payee, groupOf(l.catId)?.name || '', catName(l.catId), l.memo || t.memo, l.amount < 0 ? dec(-l.amount) : '', l.amount > 0 ? dec(l.amount) : '', t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared', t.flag || '']); download(`otto-transactions-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv') },
   importJson: () => $('#jsonInput').click(),
   fresh: () => confirmBox('Fresh start?', 'This removes all accounts, transactions and assigned amounts but keeps your categories and targets. You can undo right after.', () => { commit(() => { S = normalize({ accounts: [{ id: uid(), name: 'Checking', type: 'Checking' }], groups: S.groups, assigned: {}, txns: [], flagNames: S.flagNames, payeeRules: S.payeeRules, settings: S.settings, ...(S.sfin?.access ? { sfin: { access: S.sfin.access, accts: S.sfin.accts || [], links: {}, last: {} } } : {}) }) }, 'Fresh start — add your accounts'); go('plan') }, 'Start fresh'),
   loadSample: () => confirmBox('Load sample data?', 'This replaces everything with a sample budget so you can try features. You can undo right after.', () => { commit(() => { S = normalize(sample()) }, 'Sample data loaded'); go('plan') }, 'Load sample'),
