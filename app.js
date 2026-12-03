@@ -3,6 +3,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.2.0/firebas
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, onSnapshot, writeBatch } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js';
 import * as E from './engine.js';
+import * as SF from './simplefin.js';
 import { makeSuggester, normPayee, reviewImport, applyRulePack, ruleText, ruleAccount } from './categorize.js';
 const { fmt, ymOf, addM, uid, monthName, cell, isCredit, onBudget, ccId, isCC, normType, lines } = E;
 
@@ -163,6 +164,8 @@ function vPlan() {
   const hidden = regularCats().filter(c => c.hidden);
   const all = groups.flatMap(g => g.cats).map(info);
   const overspent = all.some(i => i.x.available < 0);
+  const needAll = all.filter(i => i.need > 0), totNeed = needAll.reduce((s, i) => s + i.need, 0);
+  const fillAll = rta > 0 && totNeed > 0 ? `<button class="fillall" data-a="fill" data-ids="${needAll.map(i => i.c.id).join(',')}">Fill all<span class="lg"> underfunded</span> <b>+${fmt(Math.min(totNeed, rta))}</b></button>` : '';
   const views = [['all', 'All'], ['underfunded', 'Underfunded'], ['overfunded', 'Overfunded'], ['available', 'Money Available'], ['snoozed', 'Snoozed']];
   if (overspent) views.push(['overspent', 'Overspent']);
   const unc = cell(Lx, m, 'unc');
@@ -170,14 +173,15 @@ function vPlan() {
   if (unc.activity || unc.available) rows += `<tr class="grp"><td class="ck"></td><td>Uncategorized</td><td></td><td class="hide-s">${fmt(unc.activity)}</td><td><button class="pill ${unc.available < 0 ? 'b' : ''}" data-a="gotoUnc">${fmt(unc.available)}</button></td></tr>`;
   const grow = (g, list) => {
     const vis = list.filter(i => visible(i, ui.view, m)); if (ui.view !== 'all' && !vis.length) return '';
-    let A = 0, Ac = 0, Av = 0; list.forEach(i => { A += i.x.assigned; Ac += i.x.activity; Av += i.x.available });
+    let A = 0, Ac = 0, Av = 0, gNeed = 0; list.forEach(i => { A += i.x.assigned; Ac += i.x.activity; Av += i.x.available; gNeed += i.need });
+    const gFill = gNeed > 0 && rta > 0 && g.id !== '_hidden' ? `<button class="fillb" data-a="fill" data-ids="${list.filter(i => i.need > 0).map(i => i.c.id).join(',')}" title="Assign what this group still needs">Fill ${fmt(Math.min(gNeed, rta))}</button>` : '';
     const closed = ui.collapsed.has(g.id), allSel = vis.length && vis.every(i => ui.sel.has(i.c.id));
-    let h = `<tr class="grp" data-grp="${g.id}"><td class="ck"><input type="checkbox" data-a="selGrp" data-id="${g.id}" ${allSel ? 'checked' : ''} aria-label="Select group"></td><td><div class="gh"><button class="caret ${closed ? 'closed' : ''}" data-a="collapse" data-id="${g.id}" aria-label="Collapse">▾</button><span class="gname" ${g.cc || g.id === '_hidden' ? '' : `data-a="editGrp" data-id="${g.id}"`}>${esc(g.name)}</span>${g.cc || g.id === '_hidden' ? '' : `<button class="addc" data-a="addCat" data-id="${g.id}">⊕ Add category</button>`}</div></td><td>${fmt(A)}</td><td class="hide-s">${fmt(Ac)}</td><td>${fmt(Av)}</td></tr>`;
+    let h = `<tr class="grp" data-grp="${g.id}"><td class="ck"><input type="checkbox" data-a="selGrp" data-id="${g.id}" ${allSel ? 'checked' : ''} aria-label="Select group"></td><td><div class="gh"><button class="caret ${closed ? 'closed' : ''}" data-a="collapse" data-id="${g.id}" aria-label="Collapse">▾</button><span class="gname" ${g.cc || g.id === '_hidden' ? '' : `data-a="editGrp" data-id="${g.id}"`}>${esc(g.name)}</span>${g.cc || g.id === '_hidden' ? '' : `<button class="addc" data-a="addCat" data-id="${g.id}">⊕ Add category</button>`}${gFill}</div></td><td>${fmt(A)}</td><td class="hide-s">${fmt(Ac)}</td><td>${fmt(Av)}</td></tr>`;
     if (closed) return h;
     for (const i of vis) {
       const st = catStatus(i), c = i.c;
       h += `<tr class="cat ${ui.focus === c.id || ui.sel.has(c.id) ? 'sel' : ''}" data-cat="${c.id}"><td class="ck"><input type="checkbox" data-a="selCat" data-id="${c.id}" ${ui.sel.has(c.id) ? 'checked' : ''} aria-label="Select ${esc(c.name)}"></td>
-      <td><div class="cn">${esc(c.name)}</div>${st.bar != null && S.settings.bars !== false ? `<div class="bar"><i class="${st.bcls}" style="width:${st.bar}%"></i></div>` : ''}${st.text ? `<span class="gl ${st.bcls}">${esc(st.text)}</span>` : ''}</td>
+      <td><div class="cn">${esc(c.name)}</div>${st.bar != null && S.settings.bars !== false ? `<div class="bar"><i class="${st.bcls}" style="width:${st.bar}%"></i></div>` : ''}${st.text ? `<span class="gl ${st.bcls}">${esc(st.text)}</span>` : ''}${i.need > 0 && rta > 0 ? `<button class="fillb" data-a="fill" data-ids="${c.id}" title="Assign what ${esc(c.name)} still needs">Fill ${fmt(Math.min(i.need, rta))}</button>` : ''}</td>
       <td><input class="asg num" inputmode="decimal" data-asg="${c.id}" value="${dec(i.x.assigned)}" aria-label="Assigned to ${esc(c.name)}"></td>
       <td class="hide-s"><button class="actb num" data-a="activity" data-id="${c.id}">${fmt(i.x.activity)}</button></td>
       <td><button class="pill num ${st.cls}" data-a="pill" data-id="${c.id}">${fmt(i.x.available)}</button></td></tr>`;
@@ -189,7 +193,7 @@ function vPlan() {
   const note = S.monthNotes[m];
   return `<div class="phead"><div><div class="mnav"><button class="arrow" data-a="prevM" aria-label="Previous month">‹</button><span class="mlabel">${monthName(ui.month)}</span><button class="arrow" data-a="nextM" aria-label="Next month">›</button>${m !== curM() ? '<button class="ghost chip" data-a="thisM">Today</button>' : ''}</div>
     <button class="mnote" data-a="monthNote">${note ? '📝 ' + esc(note) : '+ Enter a note for this month…'}</button></div>
-    <div class="rta ${rta > 0 ? 'pos' : rta < 0 ? 'neg' : ''}"><div><b class="num">${fmt(rta)}</b><span>${rta > 0 ? 'Ready to Assign' : rta < 0 ? 'You assigned more than you have' : 'All money assigned'}</span></div><button data-a="${rta < 0 ? 'fixNeg' : 'assignMenu'}">${rta < 0 ? 'Fix this' : 'Assign ▾'}</button></div></div>
+    <div class="rta ${rta > 0 ? 'pos' : rta < 0 ? 'neg' : ''}"><div><b class="num">${fmt(rta)}</b><span>${rta > 0 ? 'Ready to Assign' : rta < 0 ? 'You assigned more than you have' : 'All money assigned'}</span></div><div class="rtab">${fillAll}<button data-a="${rta < 0 ? 'fixNeg' : 'assignMenu'}">${rta < 0 ? 'Fix this' : 'Assign ▾'}</button></div></div></div>
   <div class="toolbar">${views.map(([k, l]) => `<button class="chip ${k === 'overspent' ? 'bad' : ''} ${ui.view === k ? 'on' : ''}" data-a="view" data-id="${k}">${l}</button>`).join('')}<span class="sp"></span>
     <button class="ghost" data-a="addGrp">+ Group</button><button class="ghost" data-a="collapseAll" title="Collapse / expand all">⇅</button><button class="ghost" data-a="undo" ${undo.length ? '' : 'disabled'} title="Undo (Ctrl+Z)">↶</button><button class="ghost" data-a="redo" ${redo.length ? '' : 'disabled'} title="Redo (Ctrl+Shift+Z)">↷</button></div>
   ${S.sample ? '<div class="banner info">You\'re looking at sample data. <button data-a="fresh">Start fresh with my own budget</button></div>' : ''}
@@ -234,7 +238,7 @@ function inspSummary() {
 }
 function inspMulti(ids) {
   const Lx = L(), m = ui.month; let A = 0, Ac = 0, Av = 0; for (const id of ids) { const x = cell(Lx, m, id); A += x.assigned; Ac += x.activity; Av += x.available }
-  return `<h2>${ids.length} categor${ids.length === 1 ? 'y' : 'ies'} selected</h2><div class="card"><div class="kv"><span>Assigned</span><b>${fmt(A)}</b></div><div class="kv"><span>Activity</span><b>${fmt(Ac)}</b></div><div class="kv tot"><span>Available</span><b>${fmt(Av)}</b></div></div>${aaBlock(ids, 'Auto-Assign selected')}<div class="btns" style="margin-top:12px"><button data-a="clearSel">Clear selection</button></div>`;
+  return `<h2>${ids.length} categor${ids.length === 1 ? 'y' : 'ies'} selected</h2><div class="card"><div class="kv"><span>Assigned</span><b>${fmt(A)}</b></div><div class="kv"><span>Activity</span><b>${fmt(Ac)}</b></div><div class="kv tot"><span>Available</span><b>${fmt(Av)}</b></div></div>${aaBlock(ids, 'Quick fill selected')}<h4>Bulk actions</h4><div class="aa"><button data-a="bulkSnooze" data-ids="${ids.join(',')}"><span>${ids.every(id => catView(id)?.snooze === m) ? 'Unsnooze targets' : 'Snooze targets this month'}</span></button><button data-a="aa" data-id="resetAvail" data-ids="${ids.join(',')}"><span>Move leftovers to Ready to Assign</span><b>${fmt(ids.reduce((s, id) => s + Math.max(0, cell(Lx, m, id).available), 0))}</b></button></div><div class="btns" style="margin-top:12px"><button data-a="clearSel">Clear selection</button></div>`;
 }
 function inspCat(id) {
   const Lx = L(), m = ui.month, c = catView(id), x = cell(Lx, m, id), cards = cardBals();
@@ -248,6 +252,7 @@ function inspCat(id) {
   h += `</div>`;
   if (x.available < 0) h += `<div class="btns"><button class="pri" data-a="cover" data-id="${id}">Cover overspending</button></div>`;
   else if (x.available > 0) h += `<div class="btns"><button data-a="pill" data-id="${id}">Move money</button></div>`;
+  h += aaBlock([id], 'Quick fill');
   // target
   h += `<h4>Target</h4>`;
   if (ui.tEdit && ui.tEdit.id === id) h += targetForm(c);
@@ -255,7 +260,6 @@ function inspCat(id) {
     h += `<div class="card"><b>${esc(g ? g.label : 'Target')}</b>${g && !g.snoozed ? `<div class="bar" style="margin:8px 0"><i class="${st.bcls}" style="width:${Math.round(g.progress * 100)}%"></i></div><div class="kv"><span>Needed this month</span><b>${fmt(g.required)}</b></div><div class="kv"><span>Assigned so far</span><b>${fmt(x.assigned)}</b></div><div class="kv tot"><span>${g.need ? 'To go' : 'Status'}</span><b>${g.need ? fmt(g.need) : 'Funded ✓'}</b></div>` : ''}
     <div class="btns" style="margin-top:8px"><button data-a="snooze" data-id="${id}">${c.snooze === m ? 'Unsnooze' : 'Snooze this month'}</button><button class="pri" data-a="editTarget" data-id="${id}">Edit target</button></div></div>`;
   } else h += `<div class="card"><p class="muted" style="margin:0 0 8px">How much do you need for ${esc(c.name)}? A target tells you what to assign each month.</p><button class="pri" data-a="editTarget" data-id="${id}">Create target</button></div>`;
-  h += aaBlock([id], 'Auto-Assign this category');
   h += `<h4>Notes</h4><textarea data-note="${id}" placeholder="Add a note…">${esc(c.note || '')}</textarea>`;
   if (!c.cc) {
     h += `<h4>Category</h4><div class="card tf"><label>Name<input data-cfield="name" value="${esc(c.name)}"></label><label>Group<select data-cfield="group">${S.groups.map(gr => `<option value="${gr.id}" ${groupOf(id)?.id === gr.id ? 'selected' : ''}>${esc(gr.name)}</option>`).join('')}</select></label>
@@ -299,7 +303,7 @@ function vAccount() {
   const cols = 9 + (all ? 1 : 0) + (all ? 0 : 1);
   let h = `<div class="ahead"><div><h1>${all ? 'All Accounts' : esc(a.name)} ${all ? '' : `<button class="ghost" data-a="editAcct" data-id="${a.id}" aria-label="Edit account">✎</button>`}</h1><span class="muted">${all ? `${ids.length} open accounts` : `${normType(a.type)}${onBudget(a) ? '' : ' · tracking'}${a.lastReconciled ? ' · Last reconciled ' + fmtDate(a.lastReconciled) : ''}${a.closed ? ' · closed' : ''}`}</span></div>
   <div class="bals"><div><span>Cleared Balance</span><b class="${cl < 0 ? 'neg' : ''}">${fmt(cl)}</b></div><i>+</i><div><span>Uncleared Balance</span><b class="${un < 0 ? 'neg' : ''}">${fmt(un)}</b></div><i>=</i><div><span>Working Balance</span><b class="${cl + un < 0 ? 'neg' : ''}">${fmt(cl + un)}</b></div>${all ? '' : '<button data-a="reconcile">Reconcile</button>'}</div></div>
-  <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><button data-a="importFile">Import File</button><input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt,.json" hidden>
+  <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><button data-a="importFile">Import File</button>${S.sfin?.access && Object.keys(sfLinks()).length ? '<button data-a="sfSync">Sync bank</button>' : ''}<input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt,.json" hidden>
   <span class="sp"></span>${[['all', 'All'], ['uncl', `Uncleared${nUncl ? ' ' + nUncl : ''}`], ['unap', `Needs review${nUnap ? ' ' + nUnap : ''}`], ['uncat', `Needs category${nUncat ? ' ' + nUncat : ''}`], ['flag', 'Flagged']].map(([k, l]) => `<button class="chip ${ui.quick === k ? 'on' : ''}" data-a="quick" data-id="${k}">${l}</button>`).join('')}
   <select data-c="range" style="width:auto;min-height:30px">${[['all', 'All dates'], ['thisMonth', 'This month'], ['last3', 'Last 3 months'], ['thisYear', 'This year'], ['lastYear', 'Last year']].map(([k, l]) => `<option value="${k}" ${ui.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <input data-q="1" id="search" placeholder="Search…" value="${esc(ui.q)}" style="width:170px;min-height:30px"></div>`;
@@ -366,6 +370,7 @@ function recheck(onlyIds) {
   autoFill(list); linkTransfers(list); return reviewImport(S, list, { autoApprove: autoApprove() });
 }
 const REASON = { nocat: 'b', new: 'w', changed: 'w', unusual: 'w', dupe: 'b' };
+document.head.insertAdjacentHTML('beforeend', `<style>.fillb{font-size:11.5px;font-weight:600;padding:1px 8px;min-height:0;line-height:18px;border-radius:999px;margin:3px 0 0 6px;background:rgba(210,174,92,.18);border:1px solid rgba(210,174,92,.55);color:inherit;vertical-align:middle;white-space:nowrap}.gl+.fillb{margin-left:0}.cn+.fillb,.bar+.fillb{margin-left:0}.gh .fillb{margin:0 0 0 auto}.fillb:hover{background:rgba(210,174,92,.32)}.rtab{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.rta .fillall{font-weight:600}.rta .fillall b{display:inline;font-size:inherit}@media(max-width:760px){.rta{flex-wrap:wrap}.rtab{flex:1 1 100%;justify-content:stretch}.rtab button{flex:1 1 auto}.fillall .lg{display:none}.gh .fillb{display:none}}</style>`);
 document.head.insertAdjacentHTML('beforeend', `<style>.rvw{display:inline-block;font-size:11px;font-weight:600;line-height:16px;border-radius:5px;padding:0 5px;margin:1px 0 1px 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rvw.w{background:rgba(217,138,0,.16);color:#8a5600}.rvw.b{background:rgba(221,51,51,.14);color:#a32020}:root[data-theme=dark] .rvw.w{color:#f0b54a}:root[data-theme=dark] .rvw.b{color:#ff8a80}a.review .badge{margin-left:auto}.splits[hidden]{display:none}.rtabs{overflow-x:auto;scrollbar-width:none}.rtabs a{flex:none;white-space:nowrap}.hbar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 0;font-size:13px}.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .ht{height:12px;display:block}.hbar .ht i{display:block;height:100%;border-radius:0 4px 4px 0;min-width:2px}.hbar b{font-weight:600;min-width:5.5em;text-align:right}.sbody details.panel{display:block}details.sec-d>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;user-select:none}details.sec-d>summary::-webkit-details-marker{display:none}details.sec-d>summary::before{content:'▸';color:var(--dim);width:12px}details.sec-d[open]>summary::before{content:'▾'}details.sec-d>summary+*{margin-top:12px}details.sec-d>*+*{margin-top:12px}</style>`);
 const reviewPills = t => (t.review || []).filter(r => !(r.msg === 'No category found' && needsCat(t))).map(r => `<span class="rvw ${REASON[r.k] || 'w'}" title="${esc(r.msg)}">${esc(r.msg)}</span>`).join('');
 // after you pick a category for one transaction, give it to other uncategorized ones from the same payee
@@ -552,10 +557,85 @@ function vSettings() {
   <section class="panel"><h3>Automatic review</h3><span class="muted">When you import, each transaction is categorized by your rules, then by what you chose before for that payee, then by store name. Confident ones are approved for you. The rest wait in <b>Needs review</b> with the reason: new payee, unusual amount, a bill that changed, a possible duplicate, or no category.</span><label class="inline"><input type="checkbox" data-c="autoApprove" ${S.settings.autoApprove !== false ? 'checked' : ''}> Approve confident matches automatically</label></section>
   ${secD('catRules', `Category rules <span class="muted" style="font-weight:400">· ${S.catRules.length}</span>`, `<span class="muted">Checked top to bottom; the first match wins. A rule can send a payment to another account as a transfer (e.g. your card payment).</span><div class="btns" style="justify-content:flex-start"><button data-a="importRules">Import rules file…</button><input type="file" id="rulesInput" accept=".json,application/json" hidden>${S.catRules.length ? '<button class="ghost danger" data-a="clearRules">Remove all rules</button>' : ''}</div><div class="list" style="max-height:340px;overflow:auto">${S.catRules.map((r, i) => { const ac = ruleAccount(S, r); return `<div class="li"><span>${esc(ruleText(r))} → <b>${ac ? 'Transfer to ' + esc(acct(ac).name) : r.catId ? esc(catName(r.catId)) : '<span class="neg">add a ' + esc(r.transferName) + ' account</span>'}</b>${r.transferName && !ac && r.catId ? ` <span class="muted">(transfer once you add a "${esc(r.transferName)}" account)</span>` : ''}</span><button class="ghost danger" data-a="delCatRule" data-id="${i}">Remove</button></div>` }).join('') || '<span class="muted">No rules yet.</span>'}</div><div class="row2"><input id="crMatch" placeholder="Payee contains, e.g. Wawa"><select id="crCat"><option value="">Category…</option><optgroup label="Inflow"><option value="rta">Ready to Assign</option></optgroup>${catOptions('', true)}<optgroup label="Transfer to">${S.accounts.filter(a => !a.closed).map(a => `<option value="acct:${a.id}">${esc(a.name)}</option>`).join('')}</optgroup></select></div><div class="row2"><input id="crMin" inputmode="decimal" placeholder="Only if $ amount is at least (optional)"><input id="crMax" inputmode="decimal" placeholder="…and under (optional)"></div><div class="btns"><button data-a="addCatRule">Add rule</button></div>`)}
   ${secD('renames', `Import rename rules <span class="muted" style="font-weight:400">· ${S.payeeRules.length}</span>`, `<span class="muted">When an imported payee contains the text on the left, rename it.</span><div class="list">${S.payeeRules.map((r, i) => `<div class="li"><span>"${esc(r.match)}" → <b>${esc(r.to)}</b></span><button class="ghost danger" data-a="delRule" data-id="${i}">Remove</button></div>`).join('')}</div><div class="row2"><input id="ruleMatch" placeholder="Contains, e.g. AMZN MKTP"><input id="ruleTo" placeholder="Rename to, e.g. Amazon"></div><div class="btns"><button data-a="addRule">Add rule</button></div>`)}
+  ${secD('sfin', `Bank connection (SimpleFIN) <span class="muted" style="font-weight:400">· ${S.sfin?.access ? 'connected' : 'optional'}</span>`, sfinPanel())}
   <section class="panel"><h3>Backup &amp; data</h3><span class="muted">Your budget syncs live to your private database. Keep a backup copy too.</span><div class="btns" style="justify-content:flex-start"><button class="pri" data-a="exportJson">Download backup (.json)</button><button data-a="exportCsv">Export transactions (.csv)</button><button data-a="importJson">Restore from backup…</button><input type="file" id="jsonInput" accept=".json,application/json" hidden></div>
   <div class="btns" style="justify-content:flex-start"><button class="danger" data-a="fresh">Fresh start (keep categories)</button><button data-a="loadSample">Load sample data</button></div></section>
   <section class="panel"><h3>Account</h3><span>Signed in as <b>${esc(user?.email || '')}</b></span><div class="btns" style="justify-content:flex-start"><button data-a="signout">Sign out</button></div></section>
   <section class="panel"><h3>Keyboard shortcuts</h3><div class="list"><div class="li"><span>Undo / Redo</span><b>Ctrl+Z / Ctrl+Shift+Z</b></div><div class="li"><span>New transaction (in an account)</span><b>N</b></div><div class="li"><span>Search transactions</span><b>/</b></div><div class="li"><span>Previous / next month (Plan)</span><b>[ / ]</b></div><div class="li"><span>Next category after typing an amount</span><b>Enter</b></div><div class="li"><span>Close dialog or editor</span><b>Esc</b></div></div></section></div>`;
+}
+
+
+// ---------- SimpleFIN bank connection (optional; bank files keep working) ----------
+// Stored in your private budget as S.sfin = { access, accts:[{id,conn,name,org,balance,date}], links:{key: accountId}, last:{key:'YYYY-MM-DD'}, at }
+// The access URL is a password: it is left out of downloaded backups.
+const sfLinks = () => S.sfin?.links || {};
+function sfinPanel() {
+  const sf = S.sfin || {};
+  if (!sf.access) return `<span class="muted">Optional. Instead of downloading a file from your bank, the app can pull new transactions for you through SimpleFIN Bridge (a small paid service that connects to your bank, read-only).</span>
+    <ol class="muted" style="margin:8px 0;padding-left:20px"><li>Sign up at <a href="https://beta-bridge.simplefin.org" target="_blank" rel="noopener">SimpleFIN Bridge</a> and connect your bank there.</li><li>In SimpleFIN Bridge, create a <b>setup token</b> for this app and copy it.</li><li>Paste it below and click Connect.</li></ol>
+    <div class="row2"><input id="sfToken" placeholder="Paste your SimpleFIN setup token" autocomplete="off" spellcheck="false"></div><div class="btns" style="justify-content:flex-start"><button class="pri" data-a="sfConnect">Connect</button></div>`;
+  const open = S.accounts.filter(a => !a.closed), links = sfLinks();
+  const rows = (sf.accts || []).map(a => { const k = SF.keyOf(a), cur = links[k] || ''; return `<div class="li" style="flex-wrap:wrap;gap:8px"><span><b>${esc(a.org ? a.org + ' · ' : '')}${esc(a.name)}</b> <span class="muted">· bank balance ${fmt(a.balance)} on ${fmtDate(a.date)}${sf.last?.[k] ? ` · synced through ${fmtDate(sf.last[k])}` : ''}</span></span><select data-sflink="${esc(k)}" style="max-width:240px"><option value="">Don't import</option>${open.map(x => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>Into: ${esc(x.name)}</option>`).join('')}<option value="_new">+ Create a new account for it</option></select></div>` }).join('');
+  return `<span class="muted">Connected${sf.at ? ` · last checked ${new Date(sf.at).toLocaleString()}` : ''}. Pick which of your accounts each bank account fills. Only transactions after an account's starting balance come in, and anything you already imported from a file is recognized, so nothing is counted twice. Pending transactions wait until they post.</span>
+    <div class="list">${rows || '<span class="muted">No bank accounts found yet. Click Refresh list.</span>'}</div>
+    <div class="btns" style="justify-content:flex-start"><button class="pri" data-a="sfSync" ${Object.values(links).some(Boolean) ? '' : 'disabled'}>Sync now</button><button data-a="sfRefresh">Refresh list</button><button class="ghost danger" data-a="sfDisconnect">Disconnect</button></div>
+    <span class="muted" style="font-size:12px">SimpleFIN asks apps to check at most about 24 times a day.</span>`;
+}
+const sfSave = (fn, msg) => commit(() => { S.sfin ||= {}; fn(S.sfin) }, msg);
+async function sfConnect() {
+  const tok = $('#sfToken')?.value.trim(); if (!tok) return toast('Paste your setup token first');
+  setSync('Connecting to SimpleFIN…');
+  try {
+    const access = await SF.claim(tok);
+    let accts = []; try { accts = SF.summary(await SF.fetchAccounts(access, { balancesOnly: true })) } catch (e) { }
+    sfSave(sf => { sf.access = access; sf.accts = accts; sf.links ||= {}; sf.last ||= {}; sf.at = Date.now() }, `Connected to SimpleFIN · ${accts.length} bank account${accts.length === 1 ? '' : 's'} found`);
+    ui.open.add('sfin'); lsSet('eb-open', [...ui.open]); render();
+  } catch (e) { toast(e.message || 'Could not connect'); syncLabel() }
+}
+async function sfRefresh() {
+  try { const j = await SF.fetchAccounts(S.sfin.access, { balancesOnly: true }); const accts = SF.summary(j); sfSave(sf => { sf.accts = accts; sf.at = Date.now() }); toast(`${accts.length} bank account${accts.length === 1 ? '' : 's'}${SF.errorsOf(j).length ? ' · ' + SF.errorsOf(j)[0] : ''}`) }
+  catch (e) { toast(e.message) }
+}
+function sfLink(key, val) {
+  if (val !== '_new') return sfSave(sf => { sf.links ||= {}; if (val) sf.links[key] = val; else delete sf.links[key] });
+  const a = (S.sfin.accts || []).find(x => SF.keyOf(x) === key); if (!a) return;
+  const debt = a.balance < 0;
+  ask('New account from your bank', [{ label: 'Nickname', name: 'name', req: 1, value: [a.org, a.name].filter(Boolean).join(' ') }, { label: 'Account type', name: 'type', type: 'select', value: debt ? 'Credit Card' : 'Checking', options: [['Checking', 'Checking'], ['Savings', 'Savings'], ['Credit Card', 'Credit Card'], ['Line of Credit', 'Line of Credit'], ['Asset', 'Tracking: Asset'], ['Liability', 'Tracking: Liability']] }], o => {
+    const id = uid(), type = o.type, owes = isCredit({ type }) || type === 'Liability';
+    commit(() => {
+      S.accounts.push({ id, name: o.name.trim(), type });
+      // starts from the bank's balance today; only transactions after it come in
+      if (a.balance) S.txns.push({ id: uid(), date: a.date, accountId: id, payee: 'Starting balance', catId: onBudget({ type }) && !owes ? 'rta' : null, memo: '', amount: a.balance, cleared: 'c', approved: true });
+      S.sfin.links ||= {}; S.sfin.links[key] = id;
+    }, `Added ${o.name.trim()} with the bank's balance of ${fmt(a.balance)}`);
+  }, 'Add account');
+}
+let sfBusy = false;
+async function sfSync() {
+  const sf = S.sfin; if (!sf?.access) return toast('Connect SimpleFIN in Settings first');
+  const links = Object.entries(sfLinks()).filter(([, id]) => acct(id) && !acct(id).closed); if (!links.length) return toast('Choose which account each bank account goes into (Settings → Bank connection)');
+  if (sfBusy) return; sfBusy = true; setSync('Syncing with your bank…');
+  try {
+    // from a week before the last sync (late-posting transactions), or the account's starting balance, at most a year back
+    const yearAgo = E.addDays(today(), -365);
+    const starts = links.map(([k, id]) => sf.last?.[k] ? E.addDays(sf.last[k], -7) : (fromFor(id) || E.addDays(today(), -90)));
+    const start = starts.sort()[0] < yearAgo ? yearAgo : starts.sort()[0];
+    const j = await SF.fetchAccounts(sf.access, { start });
+    const byKey = new Map(j.accounts.map(a => [SF.keyOf(a), a]));
+    const lines = [], last = { ...(sf.last || {}) };
+    for (const [k, id] of links) {
+      const a = byKey.get(k), name = acct(id).name;
+      if (!a) { lines.push(`<b>${esc(name)}</b>: not in SimpleFIN's reply this time`); continue }
+      const r = importRows(SF.toRows(a), id, fromFor(id));
+      last[k] = today();
+      const bank = SF.balanceOf(a), mine = E.balances(S)[id].cleared, diff = bank - mine;
+      lines.push(`<b>${esc(name)}</b>: ${r.added || r.matched ? esc(r.msg) : 'nothing new'}<br><span class="${diff ? 'neg' : 'muted'}">${diff ? `Bank says ${fmt(bank)}, the app's cleared balance is ${fmt(mine)} (off by ${fmt(diff)})` : `Balance matches the bank: ${fmt(bank)} ✓`}</span>`);
+    }
+    const accts = SF.summary(j), errs = SF.errorsOf(j);
+    commit(() => { S.sfin.last = last; S.sfin.accts = accts.length ? accts : S.sfin.accts; S.sfin.at = Date.now() });
+    modal(`<h3>Bank sync</h3>${lines.map(l => `<p style="margin:0 0 10px">${l}</p>`).join('')}${errs.length ? `<p class="muted" style="margin:0">SimpleFIN says: ${errs.map(esc).join(' · ')}</p>` : ''}<div class="btns">${S.txns.some(t => t.approved === false) ? '<button data-a="gotoReview">Review transactions</button>' : ''}<button class="pri" data-a="closeModal">Done</button></div>`);
+  } catch (e) { toast(e.message || 'Sync failed') }
+  finally { sfBusy = false; syncLabel() }
 }
 
 // ---------- dialogs ----------
@@ -610,17 +690,27 @@ function reconcile() {
     d.querySelector('#no').onclick = () => { d.innerHTML = `<h3>What's your bank balance?</h3><form id="mf" class="tf"><label>Cleared balance at the bank<input name="v" inputmode="decimal" required></label><p class="muted" id="diff" style="margin:0">Mark transactions that have cleared the bank (the C column), then compare again. Or create an adjustment for the difference.</p><div class="btns"><button type="button" data-a="closeModal">Close and review</button><button class="pri">Create adjustment &amp; finish</button></div></form>`; const f = d.querySelector('#mf'); f.v.focus(); f.v.oninput = () => { const v = parse(f.v.value); if (!isNaN(v)) d.querySelector('#diff').textContent = v === b.cleared ? 'Balances match.' : `Difference: ${fmt(v - b.cleared)}. Look for missing or uncleared transactions, or create an adjustment.` }; f.onsubmit = e => { e.preventDefault(); const v = parse(f.v.value); if (isNaN(v)) return; finish(v - b.cleared) } };
   });
 }
+// shared by file import and SimpleFIN: date filter, dedupe, rules, transfers, automatic review. One undo step.
+function importRows(all, acc, from) {
+  const rows = from ? all.filter(r => r.date >= from) : all; const early = all.length - rows.length;
+  if (!rows.length) return { added: 0, matched: 0, flagged: 0, msg: early ? `All ${early} transactions are before ${fmtDate(from)}` : 'No transactions found' };
+  const p = E.planImport(S, acc, rows);
+  if (!p.add.length && !p.match.length) return { added: 0, matched: 0, flagged: 0, dupes: p.dupes, msg: p.dupes ? 'Everything there was already imported' : 'No transactions found' };
+  autoFill(p.add, rows); let rv = { ok: 0, flagged: 0 };
+  commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); if (t.importId && t.importId !== mm.importId) t.importAlt = t.importId; t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add); linkTransfers(p.add); rv = reviewImport(S, p.add, { autoApprove: autoApprove() }) });
+  return { added: p.add.length, matched: p.match.length, flagged: rv.flagged, dupes: p.dupes, msg: `Imported ${p.add.length}: ${rv.ok} ${autoApprove() ? 'approved automatically' : 'categorized'}, ${rv.flagged} need${rv.flagged === 1 ? 's' : ''} your review${p.match.length ? `. Matched ${p.match.length}` : ''}${p.dupes ? `. Skipped ${p.dupes} already imported` : ''}${early ? `. Left out ${early} from before ${fmtDate(from)}` : ''}` };
+}
+// a starting balance already counts everything before it: by default, import only what came after
+const fromFor = id => { const sb = S.txns.filter(t => t.accountId === id && t.payee === 'Starting balance').map(t => t.date).sort()[0]; return sb ? E.addDays(sb, 1) : '' };
 function importFile(file) {
   const accId = ui.acct !== 'all' ? ui.acct : null;
   file.text().then(text => {
     const isOfx = /<OFX>|<STMTTRN>/i.test(text), jsonRows = /^\s*[[{]/.test(text) ? E.parseBankJSON(text) : null;
     const open = S.accounts.filter(a => !a.closed), acc0 = accId || open[0]?.id;
-    // a starting balance already counts everything before it: by default, import only what came after
-    const fromFor = id => { const sb = S.txns.filter(t => t.accountId === id && t.payee === 'Starting balance').map(t => t.date).sort()[0]; return sb ? E.addDays(sb, 1) : '' };
     const accSel = `<label>Import into<select name="acc">${open.map(a => `<option value="${a.id}" ${a.id === acc0 ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
       <label>Only transactions on or after<input type="date" name="from" value="${fromFor(acc0)}"></label><p class="muted" style="margin:-4px 0 0;font-size:12px">Set to the day after your starting balance, which already includes everything before it. Clear it to import the whole file.</p>`;
     const bindAcc = d => { const f = d.querySelector('#mf'); f.acc.onchange = () => { f.from.value = fromFor(f.acc.value) } };
-    const finish = (all, acc, from) => { const rows = from ? all.filter(r => r.date >= from) : all; const early = all.length - rows.length; if (!rows.length) { toast(early ? `All ${early} transactions are before ${fmtDate(from)}` : 'No transactions found'); return } const p = E.planImport(S, acc, rows); if (!p.add.length && !p.match.length) { toast(p.dupes ? 'Everything in that file was already imported' : 'No transactions found'); return } autoFill(p.add, rows); let rv = { ok: 0, flagged: 0 }; commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add); linkTransfers(p.add); rv = reviewImport(S, p.add, { autoApprove: autoApprove() }) }); toast(`Imported ${p.add.length}: ${rv.ok} ${autoApprove() ? 'approved automatically' : 'categorized'}, ${rv.flagged} need${rv.flagged === 1 ? 's' : ''} your review${p.match.length ? `. Matched ${p.match.length}` : ''}${p.dupes ? `. Skipped ${p.dupes} already imported` : ''}${early ? `. Left out ${early} from before ${fmtDate(from)}` : ''}`); ui.quick = rv.flagged ? 'unap' : 'all'; go('acct/' + acc) };
+    const finish = (all, acc, from) => { const r = importRows(all, acc, from); toast(r.msg); if (r.added || r.matched) { ui.quick = r.flagged ? 'unap' : 'all'; go('acct/' + acc) } };
     if (isOfx || jsonRows) { const rows = jsonRows || E.parseOFX(text); if (!rows.length) return toast('No transactions found in that file'); return modal(`<h3>Import ${rows.length} transactions</h3><form id="mf" class="tf">${accSel}<div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">Import</button></div></form>`, d => { bindAcc(d); d.querySelector('#mf').onsubmit = e => { e.preventDefault(); const acc = e.target.acc.value, from = e.target.from.value; closeModal(); finish(rows, acc, from) } }) }
     if (/^\s*[[{]/.test(text)) return toast("That JSON file doesn't look like a bank export");
     const grid = E.parseCSV(text); if (!grid.length) return toast('That file is empty');
@@ -697,6 +787,8 @@ const A = {
   assignMenu: () => { const ids = E.allCats(S, true).filter(c => !c.hidden).map(c => c.id); modal(`<h3>Assign ${fmt(L().m[ui.month].rta)}</h3><p class="muted" style="margin:0">Fill your categories automatically, then adjust by hand.</p>${aaBlock(ids)}<div class="btns"><button data-a="closeModal">Close</button></div>`) },
   fixNeg: () => { modal(`<h3>You assigned more than you have</h3><p class="muted" style="margin:0">Take ${fmt(-L().m[ui.month].rta)} back out of categories that have money (lower their Assigned amounts), or record income you've received.</p>${aaBlock(E.allCats(S, true).map(c => c.id), 'Quick fixes')}<div class="btns"><button data-a="closeModal">Close</button></div>`) },
   aa: el => { const ids = el.dataset.ids.split(','), m = ui.month; const r = E.autoAssign(S, L(), m, el.dataset.id, ids, today(), { up: E.upcoming(S, m, today()), cards: cardBals() }); closeModal(); commit(() => { const A2 = (S.assigned[m] ||= {}); for (const id in r) A2[id] = r[id] }, `${AA.find(x => x[0] === el.dataset.id)[1]}: updated ${Object.keys(r).length} categor${Object.keys(r).length === 1 ? 'y' : 'ies'}`) },
+  fill: el => { const ids = el.dataset.ids.split(',').filter(Boolean), m = ui.month; const r = E.autoAssign(S, L(), m, 'underfunded', ids, today(), { up: E.upcoming(S, m, today()), cards: cardBals() }); const n = Object.keys(r).length; if (!n) return toast('Nothing to fill: no money left in Ready to Assign'); let v = 0; for (const id in r) v += r[id] - ((S.assigned[m] || {})[id] || 0); commit(() => { const A2 = (S.assigned[m] ||= {}); for (const id in r) A2[id] = r[id] }, n === 1 ? `Filled ${catName(Object.keys(r)[0])} with ${fmt(v)}` : `Filled ${n} categories with ${fmt(v)}`) },
+  bulkSnooze: el => { const ids = el.dataset.ids.split(','), m = ui.month, off = ids.every(id => catView(id)?.snooze === m); commit(() => { for (const id of ids) { const o = catObj(id); if (!o) continue; if (off) delete o.snooze; else o.snooze = m } }, off ? `Unsnoozed ${ids.length} targets` : `Snoozed ${ids.length} targets for ${monthName(m)}`) },
   monthNote: () => ask(`Note for ${monthName(ui.month)}`, [{ label: 'Note', name: 'n', type: 'textarea', value: S.monthNotes[ui.month] || '' }], o => commit(() => { if (o.n.trim()) S.monthNotes[ui.month] = o.n.trim(); else delete S.monthNotes[ui.month] })),
   expIncome: () => ask('Expected monthly income', [{ label: 'Take-home pay per month', name: 'v', value: dec(S.settings.expectedIncome || 0), num: 1 }], o => commit(() => S.settings.expectedIncome = Math.max(0, parse(o.v) || 0))),
   addGrp: () => ask('New category group', [{ label: 'Name', name: 'name', req: 1 }], o => commit(() => S.groups.push({ id: uid(), name: o.name.trim(), cats: [] }))),
@@ -738,6 +830,7 @@ const A = {
     const r = { match: m }; if (c.startsWith('acct:')) r.transferAcct = c.slice(5); else r.catId = c; if (c === 'rta') r.dir = 'in'; if (mn) r.min = +mn; if (mx) r.max = +mx;
     commit(() => { S.catRules.unshift(r); recheck() }, 'Rule added and applied to transactions waiting for review') },
   importRules: () => $('#rulesInput').click(),
+  sfConnect, sfRefresh, sfSync, sfDisconnect: () => confirmBox('Disconnect SimpleFIN?', 'The app stops pulling transactions from your bank. Everything already imported stays. To fully revoke access, also remove this app in SimpleFIN Bridge.', () => commit(() => { delete S.sfin }, 'SimpleFIN disconnected'), 'Disconnect'),
   clearRules: () => confirmBox('Remove all category rules?', 'Your categories and transactions stay as they are. You can undo right after.', () => commit(() => { S.catRules = [] }, 'Rules removed'), 'Remove all'),
   delCatRule: el => commit(() => S.catRules.splice(+el.dataset.id, 1)),
   approveAll: () => commit(() => S.txns.forEach(t => { if (t.approved === false && (ui.acct === 'all' || t.accountId === ui.acct)) { t.approved = true; delete t.review } }), 'All accepted'),
@@ -753,10 +846,10 @@ const A = {
   renamePayee: el => { const p = el.dataset.id; ask('Rename payee', [{ label: 'New name', name: 'n', value: p, req: 1 }], o => commit(() => S.txns.forEach(t => { if (t.payee === p && !t.transferAcct) t.payee = o.n.trim() }), 'Payee renamed')) },
   addRule: () => { const m = $('#ruleMatch').value.trim(), t = $('#ruleTo').value.trim(); if (!m || !t) return toast('Fill in both boxes'); commit(() => S.payeeRules.push({ match: m, to: t }), 'Rule added') },
   delRule: el => commit(() => S.payeeRules.splice(+el.dataset.id, 1)),
-  exportJson: () => download(`envelope-budget-backup-${today()}.json`, JSON.stringify(S), 'application/json'),
+  exportJson: () => download(`envelope-budget-backup-${today()}.json`, JSON.stringify(S, (k, v) => k === 'access' ? undefined : v), 'application/json'),
   exportCsv: () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const rows = [['Account', 'Date', 'Payee', 'Category Group', 'Category', 'Memo', 'Outflow', 'Inflow', 'Cleared', 'Flag']]; for (const t of [...S.txns].sort((a, b) => a.date < b.date ? -1 : 1)) for (const l of lines(t)) rows.push([acct(t.accountId)?.name, t.date, t.payee, groupOf(l.catId)?.name || '', catName(l.catId), l.memo || t.memo, l.amount < 0 ? dec(-l.amount) : '', l.amount > 0 ? dec(l.amount) : '', t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared', t.flag || '']); download(`envelope-budget-transactions-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv') },
   importJson: () => $('#jsonInput').click(),
-  fresh: () => confirmBox('Fresh start?', 'This removes all accounts, transactions and assigned amounts but keeps your categories and targets. You can undo right after.', () => { commit(() => { S = normalize({ accounts: [{ id: uid(), name: 'Checking', type: 'Checking' }], groups: S.groups, assigned: {}, txns: [], flagNames: S.flagNames, payeeRules: S.payeeRules, settings: S.settings }) }, 'Fresh start — add your accounts'); go('plan') }, 'Start fresh'),
+  fresh: () => confirmBox('Fresh start?', 'This removes all accounts, transactions and assigned amounts but keeps your categories and targets. You can undo right after.', () => { commit(() => { S = normalize({ accounts: [{ id: uid(), name: 'Checking', type: 'Checking' }], groups: S.groups, assigned: {}, txns: [], flagNames: S.flagNames, payeeRules: S.payeeRules, settings: S.settings, ...(S.sfin?.access ? { sfin: { access: S.sfin.access, accts: S.sfin.accts || [], links: {}, last: {} } } : {}) }) }, 'Fresh start — add your accounts'); go('plan') }, 'Start fresh'),
   loadSample: () => confirmBox('Load sample data?', 'This replaces everything with a sample budget so you can try features. You can undo right after.', () => { commit(() => { S = normalize(sample()) }, 'Sample data loaded'); go('plan') }, 'Load sample'),
 };
 function splitLeft() { const f = $('#txf'); if (!f) return; const tot = (parse(f.in.value) || 0) - (parse(f.out.value) || 0); const sum = [...f.querySelectorAll('#splits .srow2')].reduce((s, r) => s + (parse(r.querySelector('[data-s=in]').value) || 0) - (parse(r.querySelector('[data-s=out]').value) || 0), 0); const el = $('#splitLeft'); if (el) el.textContent = sum === tot ? 'Splits add up ✓' : `Remaining to split: ${fmt(tot - sum)}` }
@@ -777,6 +870,7 @@ document.addEventListener('change', e => {
   if (t.dataset.asg) { const v = parse(t.value); if (isNaN(v)) { t.value = dec(cell(L(), ui.month, t.dataset.asg).assigned); return toast('Enter a number') } const id = t.dataset.asg; if (v === cell(L(), ui.month, id).assigned) { t.value = dec(v); return } commit(() => { (S.assigned[ui.month] ||= {})[id] = v }); return }
   if (t.dataset.g) { const d = ui.tEdit.g, k = t.dataset.g; d[k] = k === 'amount' ? Math.max(0, parse(t.value) || 0) : ['wd', 'day', 'every'].includes(k) ? +t.value : t.value; if (k === 'repeat' || (k === 'mode' && d.kind === 'payoff')) renderInsp(); return }
   if (t.dataset.note) { const id = t.dataset.note; commit(() => { catObj(id).note = t.value }); return }
+  if (t.dataset.sflink != null) { sfLink(t.dataset.sflink, t.value); return }
   if (t.dataset.cfield) { const id = ui.focus; if (t.dataset.cfield === 'name') { if (t.value.trim()) commit(() => catObj(id).name = t.value.trim()) } else commit(() => { const g = groupOf(id), ng = S.groups.find(x => x.id === t.value); if (ng && ng !== g) { const c = catObj(id); g.cats = g.cats.filter(x => x !== c); ng.cats.push(c) } }); return }
   if (t.dataset.flagname) { commit(() => { if (t.value.trim()) S.flagNames[t.dataset.flagname] = t.value.trim(); else delete S.flagNames[t.dataset.flagname] }); return }
   const c = t.dataset.c;
@@ -794,7 +888,7 @@ document.addEventListener('change', e => {
   if (t.id === 'rulesInput' && t.files[0]) { const file = t.files[0]; t.value = ''; file.text().then(txt => { let pack; try { pack = JSON.parse(txt) } catch { return toast('That file is not valid JSON') } if (pack.kind !== 'envelope-rules') return toast('That is not a rules file');
     let res, rv; try { commit(() => { res = applyRulePack(S, pack, uid); rv = recheck() }) } catch (e) { return toast(e.message) }
     toast(`Added ${res.nRules} rules and ${res.nRen} renames${res.made.length ? `, ${res.made.length} new categories` : ''}${rv.ok + rv.flagged ? `. ${rv.ok} waiting transactions sorted, ${rv.flagged} still need review` : ''}`) }) }
-  if (t.id === 'jsonInput' && t.files[0]) { t.files[0].text().then(x => { try { const o = JSON.parse(x); if (!o.groups || !o.txns || !o.accounts) throw 0; confirmBox('Restore this backup?', `It has ${o.accounts.length} accounts and ${o.txns.length} transactions, and replaces your current budget. You can undo right after.`, () => commit(() => S = normalize(o), 'Backup restored'), 'Restore') } catch (err) { toast('That backup could not be read') } }); t.value = '' }
+  if (t.id === 'jsonInput' && t.files[0]) { t.files[0].text().then(x => { try { const o = JSON.parse(x); if (!o.groups || !o.txns || !o.accounts) throw 0; confirmBox('Restore this backup?', `It has ${o.accounts.length} accounts and ${o.txns.length} transactions, and replaces your current budget. You can undo right after.`, () => commit(() => { const keep = S.sfin; S = normalize(o); if (keep?.access && !S.sfin?.access) S.sfin = { ...(S.sfin || {}), access: keep.access } }, 'Backup restored'), 'Restore') } catch (err) { toast('That backup could not be read') } }); t.value = '' }
   if (t.name === 'xfer' && t.closest('#txf')) { const f = t.closest('#txf'), o = acct(t.value), from = acct(f.acc.value); const noCat = o && from && onBudget(o) === onBudget(from); f.cat.disabled = !!noCat; if (noCat) f.cat.value = ''; if (o) f.payee.value = 'Transfer : ' + o.name; else if (/^Transfer\s*:/i.test(f.payee.value)) f.payee.value = '' }
   if (t.name === 'cat' && t.closest('#txf')) { $('#splits').hidden = t.value !== 'split'; if (t.value === 'split') splitLeft() }
   if (t.name === 'payee' && t.closest('#txf')) { const f = t.closest('#txf'); const sg = makeSuggester(S)(t.value.trim()); const mem = sg && sg.catId; if (mem && !f.cat.value && f.cat.querySelector(`option[value="${mem}"]`)) f.cat.value = mem }
