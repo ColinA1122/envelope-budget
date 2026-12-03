@@ -17,8 +17,22 @@
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <script>try{const t=localStorage.getItem('eb-theme')||'auto';document.documentElement.dataset.theme=t==='auto'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t}catch(e){document.documentElement.dataset.theme='light'}</script>
 <link rel="stylesheet" href="styles.css">
+<style>
+#splash{position:fixed;inset:0;z-index:9999;background:#1f4733;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .6s ease,visibility .6s;font-family:'Hanken Grotesk',system-ui,sans-serif}
+#splash img{width:240px;height:240px;margin:-50px 0 -40px;opacity:0;transform:scale(.85);animation:spIn .8s cubic-bezier(.2,.8,.2,1) .1s forwards}
+#splash b{color:#d2ae5c;font-size:44px;font-weight:700;letter-spacing:.32em;margin-right:-.32em;opacity:0;transform:translateY(10px);animation:spIn .7s ease .45s forwards}
+#splash.out{opacity:0;visibility:hidden}
+@keyframes spIn{to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#splash img,#splash b{animation-duration:.01s;animation-delay:0s}}
+</style>
 </head>
 <body>
+<div id="splash" aria-hidden="true"><img src="icon-512.png" alt=""><b>OTTO</b></div>
+<script>
+// opening screen: logo and name, then fade into the app once it has loaded (at least 1.8s, at most 4s)
+(function(){var t0=Date.now(),sp=document.getElementById('splash');function done(){sp.classList.add('out');setTimeout(function(){sp.remove()},700)}
+(function wait(){var m=document.getElementById('main'),loading=m&&/Loading your budget/.test(m.textContent),el=Date.now()-t0;if((el>1800&&!loading)||el>4000)return done();setTimeout(wait,100)})()})();
+</script>
 <div class="app" id="app">
   <aside class="side" id="side"></aside>
   <div class="mainwrap">
