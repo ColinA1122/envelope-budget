@@ -305,7 +305,7 @@ function vAccount() {
   <input data-q="1" id="search" placeholder="Search…" value="${esc(ui.q)}" style="width:170px;min-height:30px"></div>`;
   if (nUnap) h += `<div class="banner info"><span>${nUnap} transaction${nUnap > 1 ? 's need' : ' needs'} your review. Fix the category or accept it; the app remembers your choice.</span><button data-a="quick" data-id="unap">Review</button><button data-a="recheck">Re-check with rules</button><button data-a="approveAll">Accept all</button></div>`;
   if (nUncat && base.some(t => needsCat(t) && t.approved !== false)) h += `<div class="banner"><span>${nUncat} transaction${nUncat > 1 ? 's need' : ' needs'} a category.</span><button data-a="quick" data-id="uncat">Show them</button><button data-a="recheck">Auto-categorize</button></div>`;
-  if (ui.txSel.size) h += `<div class="bulk"><b>${ui.txSel.size} selected</b><button data-a="bApprove">Approve</button><button data-a="bClear">Mark cleared</button><button data-a="bUnclear">Mark uncleared</button><select data-c="bCat"><option value="">Categorize as…</option>${catOptions('', true)}</select><select data-c="bFlag"><option value="">Flag…</option><option value="none">No flag</option>${FLAGS.map(f => `<option value="${f}">${esc(flagName(f))}</option>`).join('')}</select><select data-c="bMove"><option value="">Move to account…</option>${S.accounts.filter(x => !x.closed).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button class="danger" data-a="bDelete">Delete</button><button class="ghost" data-a="bNone">Clear</button></div>`;
+  if (ui.txSel.size) h += `<div class="bulk"><b>${ui.txSel.size} selected</b><button data-a="bApprove">Approve</button><button data-a="bClear">Mark cleared</button><button data-a="bUnclear">Mark uncleared</button><select data-c="bCat"><option value="">Categorize as…</option>${catOptions('', true)}</select><select data-c="bFlag"><option value="">Flag…</option><option value="none">No flag</option>${FLAGS.map(f => `<option value="${f}">${esc(flagName(f))}</option>`).join('')}</select><select data-c="bXfer"><option value="">Transfer to account…</option>${S.accounts.filter(x => !x.closed).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><select data-c="bMove"><option value="">Move to account…</option>${S.accounts.filter(x => !x.closed).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button class="danger" data-a="bDelete">Delete</button><button class="ghost" data-a="bNone">Clear</button></div>`;
   h += `<table class="reg"><thead><tr><th class="ck"><input type="checkbox" data-a="txSelAll" aria-label="Select all"></th><th class="hide-s">⚑</th>${all ? '<th class="hide-s">Account</th>' : ''}<th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Memo</th><th class="r hide-s">Outflow</th><th class="r hide-s">Inflow</th>${all ? '' : '<th class="r hide-s">Balance</th>'}<th></th></tr></thead><tbody>`;
   if (ui.edit === 'new') h += editRow(null, cols, all ? (S.accounts.find(x => !x.closed && onBudget(x))?.id) : a.id);
   if (schedList.length) {
@@ -366,7 +366,7 @@ function recheck(onlyIds) {
   autoFill(list); linkTransfers(list); return reviewImport(S, list, { autoApprove: autoApprove() });
 }
 const REASON = { nocat: 'b', new: 'w', changed: 'w', unusual: 'w', dupe: 'b' };
-document.head.insertAdjacentHTML('beforeend', `<style>.rvw{display:inline-block;font-size:11px;font-weight:600;line-height:16px;border-radius:5px;padding:0 5px;margin:1px 0 1px 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rvw.w{background:rgba(217,138,0,.16);color:#8a5600}.rvw.b{background:rgba(221,51,51,.14);color:#a32020}:root[data-theme=dark] .rvw.w{color:#f0b54a}:root[data-theme=dark] .rvw.b{color:#ff8a80}a.review .badge{margin-left:auto}</style>`);
+document.head.insertAdjacentHTML('beforeend', `<style>.rvw{display:inline-block;font-size:11px;font-weight:600;line-height:16px;border-radius:5px;padding:0 5px;margin:1px 0 1px 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rvw.w{background:rgba(217,138,0,.16);color:#8a5600}.rvw.b{background:rgba(221,51,51,.14);color:#a32020}:root[data-theme=dark] .rvw.w{color:#f0b54a}:root[data-theme=dark] .rvw.b{color:#ff8a80}a.review .badge{margin-left:auto}.splits[hidden]{display:none}</style>`);
 const reviewPills = t => (t.review || []).filter(r => !(r.msg === 'No category found' && needsCat(t))).map(r => `<span class="rvw ${REASON[r.k] || 'w'}" title="${esc(r.msg)}">${esc(r.msg)}</span>`).join('');
 // after you pick a category for one transaction, give it to other uncategorized ones from the same payee
 function spreadCat(src) {
@@ -380,6 +380,14 @@ function spreadCat(src) {
     if (t.review) { t.review = t.review.filter(r => r.k !== 'new' && r.k !== 'nocat'); if (!t.review.length) { delete t.review; if (autoApprove()) t.approved = true } }
   }
   return n;
+}
+// you turned an imported payment into a transfer: add a rule for next time and convert the others from the same payee
+function xferRule(payee, to, amount, from) {
+  const dir = amount < 0 ? 'out' : 'in';
+  if (!S.catRules.some(r => r.match.toLowerCase() === payee.toLowerCase() && (r.transferAcct || r.transferName) && (r.dir || dir) === dir)) S.catRules.unshift({ match: payee, transferAcct: to, dir });
+  const list = S.txns.filter(x => !x.transferAcct && x.payee === payee && x.accountId === from && x.cleared !== 'r' && Math.sign(x.amount) === Math.sign(amount));
+  list.forEach(x => { x._xfer = to; x.approved = true; delete x.review; delete x.autoCat }); linkTransfers(list);
+  return 1 + list.length;
 }
 const flagName = f => S.flagNames?.[f] || f[0].toUpperCase() + f.slice(1);
 function catOptions(sel, noRta) {
@@ -396,9 +404,10 @@ function editRow(t, cols, accId, isSched) {
   return `<tr class="edit"><td colspan="${cols}"><form id="txf" class="txf" data-id="${t.id || ''}" data-sched="${isSched ? 1 : ''}">
    <label>Account<select name="acc">${S.accounts.filter(x => !x.closed || x.id === (t.accountId || accId)).map(x => `<option value="${x.id}" ${(t.accountId || accId) === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
    <label>Date<input type="date" name="date" required value="${t.date}"></label>
-   <label class="w2">Payee<input name="payee" list="payeeList" required autocomplete="off" value="${esc(t.transferAcct ? 'Transfer : ' + (acct(t.transferAcct)?.name || '') : t.payee)}" placeholder="Payee, or pick a Transfer"></label>
+   <label>Transfer to<select name="xfer"><option value="">Not a transfer</option>${others.map(x => `<option value="${x.id}" ${t.transferAcct === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+   <label class="w2">Payee<input name="payee" list="payeeList" autocomplete="off" value="${esc(t.transferAcct ? 'Transfer : ' + (acct(t.transferAcct)?.name || '') : t.payee)}" placeholder="Payee, or pick a Transfer"></label>
    <datalist id="payeeList">${others.map(x => `<option value="Transfer : ${esc(x.name)}">`).join('')}${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
-   <label class="w2">Category<select name="cat"><option value="">${t.transferAcct ? '(none — transfer)' : 'Choose a category…'}</option>${catOptions(t.catId === 'split' ? '' : t.catId)}<option value="split" ${splits ? 'selected' : ''}>Split (multiple categories)…</option></select></label>
+   <label class="w2">Category<select name="cat" ${t.transferAcct && onBudget(acct(t.transferAcct) || {}) === onBudget(acct(t.accountId) || {}) ? 'disabled' : ''}><option value="">${t.transferAcct ? '(none — transfer)' : 'Choose a category…'}</option>${catOptions(t.catId === 'split' ? '' : t.catId)}<option value="split" ${splits ? 'selected' : ''}>Split (multiple categories)…</option></select></label>
    <label class="w2">Memo<input name="memo" value="${esc(t.memo)}"></label>
    <label>Outflow<input name="out" inputmode="decimal" value="${t.amount < 0 ? dec(-t.amount) : ''}" placeholder="0.00"></label>
    <label>Inflow<input name="in" inputmode="decimal" value="${t.amount > 0 ? dec(t.amount) : ''}" placeholder="0.00"></label>
@@ -597,8 +606,9 @@ function readTxForm(f) {
   if (isNaN(out) || isNaN(inn)) { toast('Check the amounts'); return null }
   const amount = inn - out; if (!amount) { toast('Enter an outflow or inflow'); return null }
   const payee = (o.payee || '').trim(); const tm = payee.match(/^Transfer\s*:\s*(.+)$/i);
-  const to = tm ? S.accounts.find(a => a.name.toLowerCase() === tm[1].trim().toLowerCase() && a.id !== o.acc) : null;
-  if (tm && !to) { toast('Pick an account to transfer to'); return null }
+  const to = o.xfer ? S.accounts.find(a => a.id === o.xfer && a.id !== o.acc) || null : tm ? S.accounts.find(a => a.name.toLowerCase() === tm[1].trim().toLowerCase() && a.id !== o.acc) : null;
+  if (tm && !to && !o.xfer) { toast('Pick an account to transfer to'); return null }
+  if (!payee && !to) { toast('Enter a payee'); return null }
   let splits = null;
   if (o.cat === 'split') { splits = [...f.querySelectorAll('#splits .srow2')].map(r => ({ catId: r.querySelector('[data-s=catId]').value || null, memo: r.querySelector('[data-s=memo]').value.trim(), amount: (parse(r.querySelector('[data-s=in]').value) || 0) - (parse(r.querySelector('[data-s=out]').value) || 0) })).filter(s => s.amount); const sum = splits.reduce((s, x) => s + x.amount, 0); if (sum !== amount) { toast(`Splits add up to ${fmt(sum)}, not ${fmt(amount)}`); return null } }
   return { acc: o.acc, date: o.date, payee, to, catId: o.cat || null, splits, memo: (o.memo || '').trim(), amount, flag: o.flag || '', cleared: o.cleared ? 'c' : null, freq: o.freq || 'once' };
@@ -611,6 +621,7 @@ function saveTx(f, again) {
     commit(() => { const s = { id: isSched ? id : uid(), ...base, freq: r.freq, dom: +r.date.slice(8, 10) }; if (r.to) s.transferAcct = r.to.id; if (!r.splits) delete s.splits; if (isSched) S.scheduled = S.scheduled.map(x => x.id === id ? s : x); else S.scheduled.push(s); ui.edit = null; ui.editSched = null }, r.date > today() ? 'Scheduled' : 'Saved');
     return;
   }
+  const was = id ? S.txns.find(x => x.id === id) : null, oldPayee = was && !was.transferAcct ? was.payee : '';
   commit(() => {
     if (!id) { const nid = uid(); const t = { id: nid, ...base, cleared: r.cleared || (normType(acct(r.acc)?.type) === 'Cash' ? 'c' : 'u'), approved: true }; if (r.to) S.txns.push(...E.transferPair(S, t, r.to.id, uid())); else S.txns.push(t) }
     else {
@@ -619,10 +630,10 @@ function saveTx(f, again) {
       if (r.to) { const otherId = wasOther || uid(); const [a, b] = E.transferPair(S, t, r.to.id, otherId); Object.assign(t, a); const old = S.txns.find(x => x.id === otherId); if (old) Object.assign(old, { ...b, cleared: old.cleared }); else S.txns.push(b) }
       else { if (wasOther) S.txns = S.txns.filter(x => x.id !== wasOther); delete t.transferAcct; delete t.transferId }
     }
-    if (id) { const t = S.txns.find(x => x.id === id); if (t) { delete t.review; if (!r.to) { delete t.autoCat; saveTx.spread = spreadCat(t) } } }
+    if (id) { const t = S.txns.find(x => x.id === id); if (t) { delete t.review; if (!r.to) { delete t.autoCat; saveTx.spread = spreadCat(t) } else if (oldPayee && was.importId) saveTx.spread = xferRule(oldPayee, r.to.id, t.amount, t.accountId) } }
     ui.edit = again ? 'new' : null;
   }, 'Saved');
-  if (saveTx.spread) { toast(`Saved. Also categorized ${saveTx.spread} other transaction${saveTx.spread > 1 ? 's' : ''} from the same payee`, true); saveTx.spread = 0 }
+  if (saveTx.spread) { toast(r.to ? `Saved as a transfer. ${saveTx.spread > 1 ? `Also changed ${saveTx.spread - 1} other transaction${saveTx.spread > 2 ? 's' : ''} from the same payee. ` : ''}Future imports from this payee become transfers too` : `Saved. Also categorized ${saveTx.spread} other transaction${saveTx.spread > 1 ? 's' : ''} from the same payee`, true); saveTx.spread = 0 }
 }
 
 // ---------- events ----------
@@ -736,11 +747,13 @@ document.addEventListener('change', e => {
   else if (c === 'bCat' && t.value) bulk(x => { if (!(x.transferAcct && onBudget(acct(x.transferAcct)))) { x.catId = t.value; delete x.splits; delete x.autoCat; delete x.review; x.approved = true } }, 'Categorized');
   else if (c === 'bFlag' && t.value) bulk(x => x.flag = t.value === 'none' ? '' : t.value, 'Flag updated');
   else if (c === 'bMove' && t.value) bulk(x => { if (!x.transferAcct) x.accountId = t.value }, 'Moved');
+  else if (c === 'bXfer' && t.value) { const to = t.value, n = S.txns.filter(x => ui.txSel.has(x.id) && !x.transferAcct && x.accountId !== to).length; if (!n) { t.value = ''; return toast('Pick transactions from a different account') } commit(() => { const list = S.txns.filter(x => ui.txSel.has(x.id) && !x.transferAcct && x.accountId !== to); list.forEach(x => { x._xfer = to; x.approved = true; delete x.review; delete x.autoCat; delete x.splits; if (x.catId === 'split') x.catId = null }); linkTransfers(list); ui.txSel.clear() }, `${n} transaction${n > 1 ? 's' : ''} changed to transfers to ${acct(to).name}`) }
   if (t.id === 'impInput' && t.files[0]) { importFile(t.files[0]); t.value = '' }
   if (t.id === 'rulesInput' && t.files[0]) { const file = t.files[0]; t.value = ''; file.text().then(txt => { let pack; try { pack = JSON.parse(txt) } catch { return toast('That file is not valid JSON') } if (pack.kind !== 'envelope-rules') return toast('That is not a rules file');
     let res, rv; try { commit(() => { res = applyRulePack(S, pack, uid); rv = recheck() }) } catch (e) { return toast(e.message) }
     toast(`Added ${res.nRules} rules and ${res.nRen} renames${res.made.length ? `, ${res.made.length} new categories` : ''}${rv.ok + rv.flagged ? `. ${rv.ok} waiting transactions sorted, ${rv.flagged} still need review` : ''}`) }) }
   if (t.id === 'jsonInput' && t.files[0]) { t.files[0].text().then(x => { try { const o = JSON.parse(x); if (!o.groups || !o.txns || !o.accounts) throw 0; confirmBox('Restore this backup?', `It has ${o.accounts.length} accounts and ${o.txns.length} transactions, and replaces your current budget. You can undo right after.`, () => commit(() => S = normalize(o), 'Backup restored'), 'Restore') } catch (err) { toast('That backup could not be read') } }); t.value = '' }
+  if (t.name === 'xfer' && t.closest('#txf')) { const f = t.closest('#txf'), o = acct(t.value), from = acct(f.acc.value); const noCat = o && from && onBudget(o) === onBudget(from); f.cat.disabled = !!noCat; if (noCat) f.cat.value = ''; if (o) f.payee.value = 'Transfer : ' + o.name; else if (/^Transfer\s*:/i.test(f.payee.value)) f.payee.value = '' }
   if (t.name === 'cat' && t.closest('#txf')) { $('#splits').hidden = t.value !== 'split'; if (t.value === 'split') splitLeft() }
   if (t.name === 'payee' && t.closest('#txf')) { const f = t.closest('#txf'); const sg = makeSuggester(S)(t.value.trim()); const mem = sg && sg.catId; if (mem && !f.cat.value && f.cat.querySelector(`option[value="${mem}"]`)) f.cat.value = mem }
 });
@@ -841,4 +854,4 @@ $('#signin').addEventListener('click', async () => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
 // roll the plan over to a new month if the app stays open past midnight
-setInterval(() => { if (!S) return; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before) } }, 60 * 60 * 1000);
+setInterval(() => { if (!S) return; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before); sched() } }, 60 * 60 * 1000);
