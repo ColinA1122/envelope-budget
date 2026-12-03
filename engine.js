@@ -296,6 +296,29 @@ export function parseDate(s, fmtHint) {
   if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/))) { let y = +m[3]; if (y < 100) y += 2000; const [a, b] = fmtHint === 'dmy' ? [+m[2], +m[1]] : [+m[1], +m[2]]; if (a > 12) return `${y}-${pad(b)}-${pad(a)}`; return `${y}-${pad(a)}-${pad(b)}` }
   const d = new Date(s); return isNaN(d) ? null : dstr(d);
 }
+// bank JSON exports, e.g. {"PostedTransactions":[{"Date","Description","Withdrawal","Deposit"}], "PendingTransactions":[...]}
+// pending transactions are left out: they come in once they post.
+export function parseBankJSON(text) {
+  let o; try { o = JSON.parse(text) } catch (e) { return null }
+  const isTx = x => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).some(k => /date/i.test(k));
+  let list = Array.isArray(o) ? o : null;
+  if (!list && o && typeof o === 'object') { const ks = Object.keys(o).filter(k => Array.isArray(o[k]) && o[k].some(isTx)); const k = ks.find(k => /posted|transactions|items|data/i.test(k) && !/pending/i.test(k)) || ks.find(k => !/pending/i.test(k)); list = k ? o[k] : null }
+  if (!list) return null;
+  const pick = (x, re) => { const k = Object.keys(x).find(k => re.test(k)); return k == null ? '' : x[k] };
+  const out = [];
+  for (const x of list) {
+    if (!isTx(x)) continue;
+    const date = parseDate(String(pick(x, /^(posted ?date|transaction ?date|date)$/i) || pick(x, /date/i) || '')); if (!date) continue;
+    const amtRaw = pick(x, /^amount$/i); let amount;
+    if (amtRaw !== '' && amtRaw != null) amount = typeof amtRaw === 'number' ? Math.round(amtRaw * 100) : parseAmount(amtRaw);
+    else { const w = pick(x, /withdraw|debit|outflow/i), d = pick(x, /deposit|credit|inflow/i); amount = Math.abs(parseAmount(String(d ?? '')) || 0) - Math.abs(parseAmount(String(w ?? '')) || 0) }
+    if (!amount || isNaN(amount)) continue;
+    const payee = String(pick(x, /^(description|payee|name|merchant|merchant ?name)$/i) || pick(x, /desc|payee|merchant/i) || '').trim();
+    const memo = String(pick(x, /^(memo|note|notes)$/i) || '').trim(); const id = pick(x, /^(id|transaction ?id|fitid|reference)$/i);
+    out.push({ date, amount, payee, memo, ...(id ? { fitid: String(id) } : {}) });
+  }
+  return out;
+}
 export function parseOFX(text) {
   const out = []; const re = /<STMTTRN>([\s\S]*?)(?:<\/STMTTRN>|(?=<STMTTRN>)|(?=<\/BANKTRANLIST>))/gi; let m;
   const tag = (b, t) => { const r = new RegExp('<' + t + '>([^<\\r\\n]*)', 'i').exec(b); return r ? r[1].trim() : '' };
