@@ -1,6 +1,6 @@
 # envelope-budget
 
-Envelope Budget, a personal envelope-style budgeting app (YNAB-style workflow).
+OTTO (formerly Envelope Budget), a personal envelope-style budgeting app (YNAB-style workflow).
 
 Live: https://colina1122.github.io/envelope-budget/
 
