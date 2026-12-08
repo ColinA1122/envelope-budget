@@ -761,7 +761,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // auto: the quiet sync that runs when OTTO opens or comes back on screen (no summary window; skipped if any device synced in the last 2 minutes)
 async function plSync(auto) {
   const pl = S.plaid; const links = plLinked(); if (!pl?.url || !links.length) return auto ? null : toast('Connect a bank and pick where its accounts go (Settings → Bank connection (Plaid))');
-  if (auto === true && pl.at && Date.now() - pl.at < 2 * 60e3) return;
+  let forced = false; try { forced = sessionStorage.getItem('otto-pull') === '1'; sessionStorage.removeItem('otto-pull') } catch (e) { }
+  if (auto === true && !forced && pl.at && Date.now() - pl.at < 2 * 60e3) return;
   if (plBusy) return; plBusy = true; let fresh = 0;
   try {
     const items = (pl.items || []).filter(it => (it.accts || []).some(a => plLinks()[PL.keyOf(it.id, a.id)]));
@@ -1223,6 +1224,23 @@ document.addEventListener('touchend', () => {
 });
 document.addEventListener('touchcancel', () => { if (swipe) { swipe.row.style.transform = ''; swipe.row.classList.remove('swr', 'swl'); swipe = null } });
 document.head.insertAdjacentHTML('beforeend', `<style>tr.tx{will-change:transform}tr.tx.swr td{background:rgba(31,71,51,.16)!important}tr.tx.swl td{background:rgba(210,174,92,.3)!important}.swhint{display:none}@media(max-width:760px){.swhint{display:inline}}</style>`);
+// phones: pull down from the top of the screen to refresh (reloads OTTO and checks the bank right away)
+let pull = null;
+const pullEl = () => document.getElementById('ptr') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'ptr', innerHTML: '<span>↻</span>' }));
+document.addEventListener('touchstart', e => { pull = null; if (e.touches.length !== 1 || window.scrollY > 0 || $('#ov')?.classList.contains('on') || $('#app')?.classList.contains('inspopen') || e.target.closest('.insp') || e.target.closest('input,select,textarea,.chart,.scard .list,[style*="overflow:auto"]')) return; pull = { y: e.touches[0].clientY, x: e.touches[0].clientX, d: 0 } }, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!pull) return; const dy = e.touches[0].clientY - pull.y, dx = Math.abs(e.touches[0].clientX - pull.x);
+  if (window.scrollY > 0 || dy < 0 || dx > dy) { pullEl().style.cssText = ''; pull = null; return }
+  pull.d = Math.min(120, dy * 0.5); const el = pullEl(); el.style.transform = `translate(-50%, ${pull.d - 50}px) rotate(${pull.d * 3}deg)`; el.style.opacity = Math.min(1, pull.d / 60); el.classList.toggle('go', pull.d >= 70);
+}, { passive: true });
+document.addEventListener('touchend', () => {
+  if (!pull) return; const go = pull.d >= 70; pull = null; const el = pullEl();
+  if (!go) { el.style.cssText = ''; el.classList.remove('go'); return }
+  el.classList.add('spin'); el.style.transform = 'translate(-50%, 20px)';
+  try { sessionStorage.setItem('otto-pull', '1') } catch (e) { }
+  setTimeout(() => location.reload(), 250);
+});
+document.head.insertAdjacentHTML('beforeend', `<style>#ptr{position:fixed;top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translate(-50%,-60px);width:40px;height:40px;border-radius:50%;background:var(--panel);box-shadow:0 2px 10px rgba(0,0,0,.18);display:grid;place-items:center;z-index:60;opacity:0;color:var(--side);font-size:22px;font-weight:700;pointer-events:none}#ptr.go{color:var(--gold)}#ptr.spin span{animation:ptrs .7s linear infinite}@keyframes ptrs{to{transform:rotate(360deg)}}</style>`);
 // chart tooltips
 document.addEventListener('mousemove', e => { const el = e.target.closest?.('[data-tip]'), tip = $('#tip'); if (!el) { tip.style.display = 'none'; return } tip.textContent = el.dataset.tip; tip.style.display = 'block'; const x = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14); tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px' });
 
