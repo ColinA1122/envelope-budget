@@ -339,3 +339,13 @@ button,a,.bnav,.side,.mtop,summary,th,.tabs{-webkit-user-select:none;user-select
 .srow .sin>h3{display:none}
 .ssout{width:100%;min-height:50px;border-radius:14px;background:var(--panel);border:1px solid var(--line);color:var(--bad);font-weight:600;font-size:16px}
 @media(max-width:760px){.srow .sin{padding:2px 14px 16px}.sec-keys{display:none}.srow+.sec-keys+*{border-top:0}}
+
+/* reflect: a home list of reports, each report with a back header */
+a.rrow{display:flex;align-items:center;gap:12px;padding:12px 14px;min-height:60px;color:var(--ink);text-decoration:none}
+a.rrow+a.rrow{border-top:1px solid var(--line)}
+.rhero{display:flex;flex-direction:column;gap:2px;background:var(--side);color:#fff;border-radius:14px;padding:18px;text-decoration:none}.rhero .muted{color:rgba(255,255,255,.75)}.rhero .hero{color:var(--gold);margin:2px 0}
+.rhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+.rhead h2{font-size:20px;margin:0;flex:1;min-width:0}
+.rback{color:var(--acc);text-decoration:none;font-weight:600;white-space:nowrap}
+.rrange{width:auto;border-radius:99px;padding:6px 12px;min-height:34px;font-weight:600}
+@media(max-width:760px){.rhead{padding:10px 14px}.rhead h2{display:none}.rrange{margin-left:auto}}
