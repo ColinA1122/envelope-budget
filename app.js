@@ -445,7 +445,7 @@ function rrange() {
 }
 const monthsIn = (a, b) => { const r = []; for (let m = a; m <= b; m = addM(m, 1)) r.push(m); return r };
 const SER = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
-const RTABS = [['months', 'This vs Last Month', 'pie'], ['breakdown', 'Spending Breakdown', 'donut'], ['trends', 'Spending Trends', 'trend'], ['networth', 'Net Worth', 'wallet'], ['ivx', 'Income v Expense', 'scale'], ['aom', 'Age of Money', 'clock'], ['bills', 'Bills & Subscriptions', 'repeat'], ['loans', 'Loan Payoff', 'target']];
+const RTABS = [['months', 'This vs Last Month', 'pie'], ['breakdown', 'Spending Breakdown', 'donut'], ['trends', 'Spending Trends', 'trend'], ['networth', 'Net Worth', 'wallet'], ['ivx', 'Income v Expense', 'scale'], ['bills', 'Bills & Subscriptions', 'repeat'], ['loans', 'Loan Payoff', 'target']];
 const rTitle = k => (RTABS.find(t => t[0] === k) || [])[1] || 'Reflect';
 // Reflect home: every report as a row with a live one-line summary, grouped like a phone settings screen
 function rHome() {
@@ -453,12 +453,12 @@ function rHome() {
   const prevSp = Object.values(E.spendingBy(S, addM(cur, -1), addM(cur, -1))).reduce((a, v) => a + Math.max(0, v), 0);
   const b = E.balances(S), nw = S.accounts.filter(a => !a.closed).reduce((a, x) => a + (b[x.id]?.working || 0), 0);
   let bills = null; try { bills = findRecurring(S, today(), S.settings.notBills || []) } catch (e) { }
-  const aom = E.ageOfMoney(S, today()), loans = S.settings.loans || [];
+  const loans = S.settings.loans || [];
   const row = (k, sub) => { const t = RTABS.find(x => x[0] === k); return `<a class="srow rrow" href="#reflect/${k}"><span class="sic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SIC[t[2]] || ''}</svg></span><span class="stx"><b>${t[1]}</b><small>${sub}</small></span><span class="chev">›</span></a>` };
   return `<div class="sbody">
   <a class="rhero" href="#reflect/months"><span class="muted">${monthName(cur)} so far</span><span class="hero num">${fmt(spent)}</span><span class="muted">spent${prevSp ? ` · ${fmt(prevSp)} last month` : ''}</span></a>
   ${sgrp('Spending', [row('months', `${monthName(cur)} vs ${monthName(addM(cur, -1))}`), row('breakdown', 'Where your money goes'), row('trends', 'Categories over time')])}
-  ${sgrp('Big picture', [row('networth', `${fmt(nw)} today`), row('ivx', 'What came in vs went out'), row('aom', aom == null ? 'How long money sits before you spend it' : `${aom} days`)])}
+  ${sgrp('Big picture', [row('networth', `${fmt(nw)} today`), row('ivx', 'What came in vs went out')])}
   ${sgrp('Plan ahead', [row('bills', bills ? `${bills.items.length} recurring · ${fmt(bills.monthly)}/mo` : 'Your recurring charges'), row('loans', loans.length ? `${loans.length} loan${loans.length > 1 ? 's' : ''} · ${fmt(loans.reduce((a, l) => a + (l.balance || 0), 0))} owed` : 'See when you\'ll be debt-free')])}
   </div>`;
 }
@@ -556,10 +556,61 @@ function barChart(months, vals, opts = {}) {
   g += `<line class="base" x1="${pl}" x2="${W}" y1="${y(0)}" y2="${y(0)}"/>`;
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
+// every spending line in [from,to]: { m, day, catId, payee, v (cents spent), id }
+function spendLines(from, to) {
+  const acc = new Map(S.accounts.map(a => [a.id, a])), out = [];
+  for (const t of S.txns) {
+    const a = acc.get(t.accountId); if (!onBudget(a)) continue; const m = ymOf(t.date); if (m < from || m > to) continue;
+    if (t.transferAcct && onBudget(acc.get(t.transferAcct))) continue;
+    for (const l of lines(t)) if (l.catId && l.catId !== 'rta' && !isCC(l.catId)) out.push({ m, day: +t.date.slice(8, 10), catId: l.catId, payee: t.payee || '(no payee)', v: -l.amount, id: t.id });
+  }
+  return out;
+}
+const spark = (vals, col = '--s1') => { const W = 90, H = 26, mx = Math.max(1, ...vals), n = vals.length - 1 || 1; return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline points="${vals.map((v, i) => `${(W - 4) * i / n + 2},${H - 3 - (H - 6) * Math.max(0, v) / mx}`).join(' ')}" fill="none" stroke="var(${col})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>` };
+const pctTag = (now, base) => { if (!base) return now > 0 ? '<span class="tchg up">new</span>' : ''; const p = Math.round((now - base) / base * 100); return Math.abs(p) < 5 ? '<span class="tchg">steady</span>' : `<span class="tchg ${p > 0 ? 'up' : 'down'}">${p > 0 ? '▲' : '▼'} ${Math.abs(p)}%</span>` };
 function rTrends(months) {
-  const vals = months.map(m => { const sp = E.spendingBy(S, m, m); if (ui.rCat === 'all') return Object.values(sp).reduce((s, v) => s + v, 0); const g = S.groups.find(x => x.id === ui.rCat); if (g) return g.cats.reduce((s, c) => s + (sp[c.id] || 0), 0); return sp[ui.rCat] || 0 });
-  const tot = vals.reduce((s, v) => s + v, 0), avg = Math.round(tot / months.length);
-  return `<div class="panel"><div class="btns" style="justify-content:space-between"><div><span class="muted">Total spending</span><div class="hero num">${fmt(tot)}</div><span class="muted">Average ${fmt(avg)} / month</span></div><select data-c="rCat" style="width:auto">${'<option value="all">All categories</option>' + S.groups.map(g => `<optgroup label="${esc(g.name)}"><option value="${g.id}" ${ui.rCat === g.id ? 'selected' : ''}>All ${esc(g.name)}</option>${g.cats.map(c => `<option value="${c.id}" ${ui.rCat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>${barChart(months, vals, { avg })}</div>`;
+  const from = months[0], to = months[months.length - 1], cur = curM(), n = months.length;
+  const gOf = {}; for (const g of S.groups) for (const c of g.cats) gOf[c.id] = g;
+  const selG = S.groups.find(g => g.id === ui.rCat), selC = !selG && ui.rCat !== 'all' ? ui.rCat : null;
+  let L = spendLines(from, to);
+  if (selG) L = L.filter(r => gOf[r.catId] === selG); else if (selC) L = L.filter(r => r.catId === selC);
+  const level = selC ? 'payee' : selG ? 'cat' : 'group';
+  const keyOf = r => level === 'payee' ? r.payee : level === 'cat' ? r.catId : (gOf[r.catId]?.id || '_unc');
+  const nameOf = k => level === 'payee' ? k : level === 'cat' ? catName(k) : (S.groups.find(g => g.id === k)?.name || 'Uncategorized');
+  const mi = Object.fromEntries(months.map((m, i) => [m, i])), series = {}, count = {};
+  for (const r of L) { const k = keyOf(r); (series[k] ||= Array(n).fill(0))[mi[r.m]] += r.v; count[k] = (count[k] || 0) + 1 }
+  const vals = months.map((m, i) => Object.values(series).reduce((a, s) => a + s[i], 0)), tot = vals.reduce((a, v) => a + v, 0);
+  // full months only for averages (this month isn't over yet)
+  const first = S.txns.reduce((m, t) => t.date && t.date < m ? t.date : m, '9999').slice(0, 7);
+  const fullIdx = months.map((m, i) => i).filter(i => months[i] < cur && months[i] > first), avgOf = arr => fullIdx.length ? Math.round(fullIdx.reduce((a, i) => a + arr[i], 0) / fullIdx.length) : 0;
+  const avg = avgOf(vals), title = selC ? catName(selC) : selG ? selG.name : 'All spending';
+  const up = selC ? `<button class="link" data-a="rCatSet" data-id="${gOf[selC]?.id || 'all'}">‹ ${esc(gOf[selC]?.name || 'All spending')}</button>` : selG ? `<button class="link" data-a="rCatSet" data-id="all">‹ All spending</button>` : '';
+  // pace: this month so far vs what you'd usually have spent by this day
+  let pace = '';
+  if (months.includes(cur) && fullIdx.length) {
+    const d = +today().slice(8, 10), soFar = vals[mi[cur]], by = Math.round(fullIdx.reduce((a, i) => a + L.filter(r => r.m === months[i] && r.day <= d).reduce((x, r) => x + r.v, 0), 0) / fullIdx.length);
+    const diff = soFar - by;
+    pace = `<div class="tpace ${diff > 0 ? 'neg' : 'pos'}"><b>${monthName(cur)} so far: ${fmt(soFar)}</b><span>${Math.abs(diff) < 1000 ? 'Right on your usual pace' : diff > 0 ? `${fmt(diff)} more than usual by day ${d}` : `${fmt(-diff)} less than usual by day ${d}`} (usually ${fmt(by)})</span></div>`;
+  }
+  let h = `<div class="panel"><div class="btns" style="justify-content:space-between;align-items:flex-start;margin:0">${up ? `<div>${up}</div>` : '<div></div>'}<select data-c="rCat" class="rrange">${'<option value="all">All spending</option>' + S.groups.map(g => `<optgroup label="${esc(g.name)}"><option value="${g.id}" ${ui.rCat === g.id ? 'selected' : ''}>All ${esc(g.name)}</option>${g.cats.map(c => `<option value="${c.id}" ${ui.rCat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>
+    <span class="muted">${esc(title)}</span><div class="hero num">${fmt(tot)}</div><span class="muted">${fullIdx.length ? `Average ${fmt(avg)} / month` : 'Pick a longer range to see averages'} · ${n} month${n > 1 ? 's' : ''}</span>${pace}${barChart(months, vals, fullIdx.length ? { avg } : {})}</div>`;
+  if (!L.length) return h + '<div class="panel empty">No spending here in this period.</div>';
+  const keys = Object.keys(series).sort((a, b) => series[b].reduce((x, y) => x + y, 0) - series[a].reduce((x, y) => x + y, 0));
+  // what changed: the last full month against the full months before it
+  const li = fullIdx[fullIdx.length - 1], base = fullIdx.slice(0, -1);
+  if (li != null && base.length && keys.length > 1) {
+    const ch = keys.map(k => { const b = Math.round(base.reduce((a, i) => a + series[k][i], 0) / base.length); return { k, now: series[k][li], b, d: series[k][li] - b } }).filter(x => Math.abs(x.d) >= 1000).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 5);
+    if (ch.length) h += `<div class="panel"><h3 style="margin:0">What changed in ${monthName(months[li])}</h3><span class="muted">Compared with your average for the ${base.length} month${base.length > 1 ? 's' : ''} before.</span><div class="tlist">${ch.map(x => `<div class="trow ${level !== 'payee' ? 'tap' : ''}" ${level !== 'payee' ? `data-a="rCatSet" data-id="${esc(x.k)}"` : ''}><span class="tn">${esc(nameOf(x.k))}</span><span class="tv"><b class="num ${x.d > 0 ? 'neg' : 'pos'}">${x.d > 0 ? '+' : '−'}${fmt(Math.abs(x.d))}</b><small class="muted">${fmt(x.now)} vs ${fmt(x.b)} avg</small></span></div>`).join('')}</div></div>`;
+  }
+  // every group / category / payee with its own little trend line
+  const lbl = level === 'payee' ? 'Where it went' : level === 'cat' ? 'Categories' : 'Category groups';
+  h += `<div class="panel"><h3 style="margin:0">${lbl}</h3><span class="muted">${level === 'payee' ? 'Top payees in this period.' : 'Tap one to dig in.'} The line shows each month; the tag compares ${months[li] ? monthName(months[li]) : 'the last month'} with your average.</span><div class="tlist">${keys.slice(0, level === 'payee' ? 12 : 40).map((k, ci) => { const sr = series[k], t = sr.reduce((a, v) => a + v, 0), a = avgOf(sr), b = base.length ? Math.round(base.reduce((x, i) => x + sr[i], 0) / base.length) : 0;
+    return `<div class="trow ${level !== 'payee' ? 'tap' : ''}" ${level !== 'payee' ? `data-a="rCatSet" data-id="${esc(k)}"` : ''}><span class="tn">${esc(nameOf(k))}<small class="muted">${level === 'payee' ? `${count[k]} transaction${count[k] > 1 ? 's' : ''} · ` : ''}${fmt(a || Math.round(t / n))}/mo avg</small></span>${spark(sr, SER[ci % SER.length])}<span class="tv"><b class="num">${fmt(t)}</b>${li != null ? pctTag(sr[li], b || a) : ''}</span></div>` }).join('')}</div></div>`;
+  if (level === 'payee') {
+    const big = L.slice().sort((a, b) => b.v - a.v).slice(0, 6);
+    h += `<div class="panel"><h3 style="margin:0">Largest purchases</h3><div class="tlist">${big.map(r => { const t = S.txns.find(x => x.id === r.id); return `<div class="trow tap" data-a="txPop" data-id="${r.id}"><span class="tn">${esc(r.payee)}<small class="muted">${fmtDate(t?.date || '')}</small></span><span class="tv"><b class="num">${fmt(r.v)}</b></span></div>` }).join('')}</div></div>`;
+  }
+  return h;
 }
 function rNetWorth(months) {
   const ser = E.netWorthSeries(S, months); const W = 640, H = 260, pl = 70, pb = 26, pt = 10, n = months.length;
@@ -1145,6 +1196,7 @@ const A = {
   unhideBill: el => commit(() => { S.settings.notBills = (S.settings.notBills || []).filter(k => k !== el.dataset.id) }, 'Shown again'),
   showHiddenBills: () => { ui.billsHidden = !ui.billsHidden; render() },
   billTx: el => { ui.q = el.dataset.id; ui.quick = 'all'; ui.range = 'all'; go('acct/all') },
+  rCatSet: el => { ui.rCat = el.dataset.id || 'all'; render(); scrollTo(0, 0); $('#main').scrollTop = 0 },
   rOpen: el => { ui.rOpen = ui.rOpen === el.dataset.id ? null : el.dataset.id; render() },
   // settings
   signout: () => signOut(auth),
