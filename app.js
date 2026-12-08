@@ -4,6 +4,7 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRe
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, onSnapshot, writeBatch } from 'https://www.gstatic.com/firebasejs/13.2.0/firebase-firestore.js';
 import * as E from './engine.js';
 import * as SF from './simplefin.js';
+import * as PL from './plaid.js';
 import { findRecurring } from './recurring.js';
 import { makeSuggester, normPayee, reviewImport, applyRulePack, ruleText, ruleAccount } from './categorize.js';
 const { fmt, ymOf, addM, uid, monthName, cell, isCredit, onBudget, ccId, isCC, normType, lines } = E;
@@ -306,7 +307,7 @@ function vAccount() {
   const cols = 9 + (all ? 1 : 0) + (all ? 0 : 1);
   let h = `<div class="ahead"><div><h1>${all ? 'All Accounts' : esc(a.name)} ${all ? '' : `<button class="ghost" data-a="editAcct" data-id="${a.id}" aria-label="Edit account">✎</button>`}</h1><span class="muted">${all ? `${ids.length} open accounts` : `${normType(a.type)}${onBudget(a) ? '' : ' · tracking'}${a.lastReconciled ? ' · Last reconciled ' + fmtDate(a.lastReconciled) : ''}${a.closed ? ' · closed' : ''}`}</span></div>
   <div class="bals"><div><span>Cleared Balance</span><b class="${cl < 0 ? 'neg' : ''}">${fmt(cl)}</b></div><i>+</i><div><span>Uncleared Balance</span><b class="${un < 0 ? 'neg' : ''}">${fmt(un)}</b></div><i>=</i><div><span>Working Balance</span><b class="${cl + un < 0 ? 'neg' : ''}">${fmt(cl + un)}</b></div>${all ? '' : '<button data-a="reconcile">Reconcile</button>'}</div></div>
-  <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><button data-a="importFile">Import File</button>${S.sfin?.access && Object.keys(sfLinks()).length ? '<button data-a="sfSync">Sync bank</button>' : ''}<input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt,.json" hidden>
+  <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><button data-a="importFile">Import File</button>${(S.sfin?.access && Object.keys(sfLinks()).length) || plLinked().length ? '<button data-a="bankSync">Sync bank</button>' : ''}<input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt,.json" hidden>
   <span class="sp"></span>${[['all', 'All'], ['uncl', `Uncleared${nUncl ? ' ' + nUncl : ''}`], ['unap', `Needs review${nUnap ? ' ' + nUnap : ''}`], ['uncat', `Needs category${nUncat ? ' ' + nUncat : ''}`], ['flag', 'Flagged']].map(([k, l]) => `<button class="chip ${ui.quick === k ? 'on' : ''}" data-a="quick" data-id="${k}">${l}</button>`).join('')}
   <select data-c="range" style="width:auto;min-height:30px">${[['all', 'All dates'], ['thisMonth', 'This month'], ['last3', 'Last 3 months'], ['thisYear', 'This year'], ['lastYear', 'Last year']].map(([k, l]) => `<option value="${k}" ${ui.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <input data-q="1" id="search" placeholder="Search…" value="${esc(ui.q)}" style="width:170px;min-height:30px"></div>`;
@@ -585,6 +586,7 @@ function vSettings() {
   <section class="panel"><h3>Automatic review</h3><span class="muted">When you import, each transaction is categorized by your rules, then by what you chose before for that payee, then by store name. Confident ones are approved for you. The rest wait in <b>Needs review</b> with the reason: new payee, unusual amount, a bill that changed, a possible duplicate, or no category.</span><label class="inline"><input type="checkbox" data-c="autoApprove" ${S.settings.autoApprove !== false ? 'checked' : ''}> Approve confident matches automatically</label></section>
   ${secD('catRules', `Category rules <span class="muted" style="font-weight:400">· ${S.catRules.length}</span>`, `<span class="muted">Checked top to bottom; the first match wins. A rule can send a payment to another account as a transfer (e.g. your card payment).</span><div class="btns" style="justify-content:flex-start"><button data-a="importRules">Import rules file…</button><input type="file" id="rulesInput" accept=".json,application/json" hidden>${S.catRules.length ? '<button class="ghost danger" data-a="clearRules">Remove all rules</button>' : ''}</div><div class="list" style="max-height:340px;overflow:auto">${S.catRules.map((r, i) => { const ac = ruleAccount(S, r); return `<div class="li"><span>${esc(ruleText(r))} → <b>${ac ? 'Transfer to ' + esc(acct(ac).name) : r.catId ? esc(catName(r.catId)) : '<span class="neg">add a ' + esc(r.transferName) + ' account</span>'}</b>${r.transferName && !ac && r.catId ? ` <span class="muted">(transfer once you add a "${esc(r.transferName)}" account)</span>` : ''}</span><button class="ghost danger" data-a="delCatRule" data-id="${i}">Remove</button></div>` }).join('') || '<span class="muted">No rules yet.</span>'}</div><div class="row2"><input id="crMatch" placeholder="Payee contains, e.g. Wawa"><select id="crCat"><option value="">Category…</option><optgroup label="Inflow"><option value="rta">Ready to Assign</option></optgroup>${catOptions('', true)}<optgroup label="Transfer to">${S.accounts.filter(a => !a.closed).map(a => `<option value="acct:${a.id}">${esc(a.name)}</option>`).join('')}</optgroup></select></div><div class="row2"><input id="crMin" inputmode="decimal" placeholder="Only if $ amount is at least (optional)"><input id="crMax" inputmode="decimal" placeholder="…and under (optional)"></div><div class="btns"><button data-a="addCatRule">Add rule</button></div>`)}
   ${secD('renames', `Import rename rules <span class="muted" style="font-weight:400">· ${S.payeeRules.length}</span>`, `<span class="muted">When an imported payee contains the text on the left, rename it.</span><div class="list">${S.payeeRules.map((r, i) => `<div class="li"><span>"${esc(r.match)}" → <b>${esc(r.to)}</b></span><button class="ghost danger" data-a="delRule" data-id="${i}">Remove</button></div>`).join('')}</div><div class="row2"><input id="ruleMatch" placeholder="Contains, e.g. AMZN MKTP"><input id="ruleTo" placeholder="Rename to, e.g. Amazon"></div><div class="btns"><button data-a="addRule">Add rule</button></div>`)}
+  ${secD('plaid', `Bank connection (Plaid) <span class="muted" style="font-weight:400">· ${S.plaid?.items?.length ? 'connected' : 'optional'}</span>`, plaidPanel())}
   ${secD('sfin', `Bank connection (SimpleFIN) <span class="muted" style="font-weight:400">· ${S.sfin?.access ? 'connected' : 'optional'}</span>`, sfinPanel())}
   <section class="panel"><h3>Backup &amp; data</h3><span class="muted">Your budget syncs live to your private database. Keep a backup copy too.</span><div class="btns" style="justify-content:flex-start"><button class="pri" data-a="exportJson">Download backup (.json)</button><button data-a="exportCsv">Export transactions (.csv)</button><button data-a="importJson">Restore from backup…</button><input type="file" id="jsonInput" accept=".json,application/json" hidden></div>
   <div class="btns" style="justify-content:flex-start"><button class="danger" data-a="fresh">Fresh start (keep categories)</button><button data-a="loadSample">Load sample data</button></div></section>
@@ -664,6 +666,83 @@ async function sfSync() {
     modal(`<h3>Bank sync</h3>${lines.map(l => `<p style="margin:0 0 10px">${l}</p>`).join('')}${errs.length ? `<p class="muted" style="margin:0">SimpleFIN says: ${errs.map(esc).join(' · ')}</p>` : ''}<div class="btns">${S.txns.some(t => t.approved === false) ? '<button data-a="gotoReview">Review transactions</button>' : ''}<button class="pri" data-a="closeModal">Done</button></div>`);
   } catch (e) { toast(e.message || 'Sync failed') }
   finally { sfBusy = false; syncLabel() }
+}
+
+// ---------- Plaid bank connection (through OTTO's own Cloudflare Worker; see plaid-worker.js) ----------
+// Stored in your budget as S.plaid = { url, items:[{ id, tok (encrypted; only works through your Worker), org, cursor, accts:[{id,name,mask,type,balance}] }], links:{ 'pl|item|account': accountId }, at }
+const plLinks = () => S.plaid?.links || {};
+const plLinked = () => Object.entries(plLinks()).filter(([, id]) => acct(id) && !acct(id).closed);
+const plCall = async (path, body) => PL.api(S.plaid?.url, path, body, user?.getIdToken ? await user.getIdToken() : 'test');
+function plaidPanel() {
+  const pl = S.plaid || {}, open = S.accounts.filter(a => !a.closed), links = plLinks(), sfTaken = new Set(Object.values(sfLinks()));
+  const urlRow = `<label>Plaid helper address (your Cloudflare Worker)<input id="plUrl" value="${esc(pl.url || '')}" placeholder="https://otto-plaid.yourname.workers.dev" autocomplete="off" spellcheck="false"></label><div class="btns" style="justify-content:flex-start"><button data-a="plSaveUrl">Save address</button></div>`;
+  if (!pl.url) return `<span class="muted">Optional, and faster than SimpleFIN: Plaid can check your bank on demand. It needs your own small helper on Cloudflare (free) that holds your Plaid keys. Once it's set up, paste its address here.</span>${urlRow}`;
+  const rows = (pl.items || []).map(it => `<div class="li" style="flex-direction:column;align-items:stretch;gap:6px"><div class="btns" style="justify-content:space-between;margin:0"><b>${esc(it.org || 'Bank')}</b><span><button class="ghost" data-a="plFix" data-id="${esc(it.id)}" title="Log in to this bank again">Reconnect</button><button class="ghost danger" data-a="plRemove" data-id="${esc(it.id)}">Remove</button></span></div>${(it.accts || []).map(a => { const k = PL.keyOf(it.id, a.id), cur = links[k] || ''; return `<div class="li" style="flex-wrap:wrap;gap:8px;padding-left:10px"><span>${esc(a.name)}${a.mask ? ' ••' + esc(a.mask) : ''} <span class="muted">· bank balance ${fmt(a.balance)}</span>${cur && sfTaken.has(cur) ? ' <span class="rvw w" title="Set the SimpleFIN link for this account to Don\'t import">Also linked to SimpleFIN</span>' : ''}</span><select data-pllink="${esc(k)}" style="max-width:240px"><option value="">Don't import</option>${open.map(x => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>Into: ${esc(x.name)}</option>`).join('')}</select></div>` }).join('') || '<span class="muted">No accounts found.</span>'}</div>`).join('');
+  return `<span class="muted">Connected${pl.at ? ` · last synced ${new Date(pl.at).toLocaleString()}` : ''}. Pick which of your accounts each bank account fills. Only transactions after an account's starting balance come in, and anything already imported (from a file or SimpleFIN) is recognized, so nothing is counted twice. Pending charges come in as uncleared and turn into the posted version when they post. If an account is linked here, set its SimpleFIN link to "Don't import".</span>
+    <div class="list">${rows || '<span class="muted">No banks connected yet.</span>'}</div>
+    <div class="btns" style="justify-content:flex-start"><button class="pri" data-a="plConnect">+ Connect a bank</button><button data-a="plSync" ${plLinked().length ? '' : 'disabled'}>Sync now</button></div>${urlRow}`;
+}
+const plSave = (fn, msg) => commit(() => { S.plaid ||= {}; S.plaid.items ||= []; S.plaid.links ||= {}; fn(S.plaid) }, msg);
+async function plAccounts(it) { const r = await plCall('/accounts', { tok: it.tok, institution: it.org }); return { org: r.org || it.org, accts: r.accounts.map(a => ({ id: a.id, name: a.name, mask: a.mask || '', type: a.type, balance: PL.balanceOf(a) })) } }
+// connect a new bank, or fix one that needs you to log in again (fixId)
+async function plConnect(fixId, resume) {
+  try {
+    setSync('Opening Plaid…');
+    let token = resume?.token;
+    if (!token) { const it = fixId && (S.plaid.items || []).find(x => x.id === fixId); token = (await plCall('/link-token', it ? { tok: it.tok } : {})).link_token; lsSet('otto-plaid-link', { token, fixId: fixId || '' }) }
+    const got = await PL.openLink(token, resume?.uri);
+    try { localStorage.removeItem('otto-plaid-link') } catch (e) { }
+    if (resume) history.replaceState(null, '', location.pathname + '#settings');
+    syncLabel();
+    if (!got) return;
+    if (fixId) { toast('Bank reconnected'); return }
+    const ex = await plCall('/exchange', { public_token: got.public_token });
+    const info = await plAccounts({ tok: ex.tok, org: got.institution });
+    plSave(p => { p.items = p.items.filter(x => x.id !== ex.item_id); p.items.push({ id: ex.item_id, tok: ex.tok, org: info.org, cursor: '', accts: info.accts }) }, `Connected ${info.org || 'your bank'} · ${info.accts.length} account${info.accts.length === 1 ? '' : 's'}. Pick where each one goes.`);
+    ui.open.add('plaid'); lsSet('eb-open', [...ui.open]); go('settings');
+  } catch (e) { syncLabel(); toast(e.message || 'Could not connect') }
+}
+let plBusy = false;
+async function plSync() {
+  const pl = S.plaid; const links = plLinked(); if (!pl?.url || !links.length) return toast('Connect a bank and pick where its accounts go (Settings → Bank connection (Plaid))');
+  if (plBusy) return; plBusy = true;
+  try {
+    const items = (pl.items || []).filter(it => (it.accts || []).some(a => plLinks()[PL.keyOf(it.id, a.id)]));
+    // ask the banks for anything new, give them a few seconds, then collect
+    setSync('Checking your bank…');
+    let asked = 0; await Promise.all(items.map(it => plCall('/refresh', { tok: it.tok }).then(() => asked++, () => { })));
+    if (asked) await new Promise(r => setTimeout(r, 8000));
+    setSync('Syncing with your bank…');
+    const out = [], cursors = {}, balances = {};
+    for (const it of items) {
+      let d; try { d = await plCall('/sync', { tok: it.tok, cursor: it.cursor || '' }) }
+      catch (e) { out.push(`<b>${esc(it.org || 'Bank')}</b>: <span class="neg">${esc(e.message)}</span>${/ITEM_LOGIN_REQUIRED|PENDING_EXPIRATION/.test(e.code) ? ` <button class="link" data-a="plFix" data-id="${esc(it.id)}">Reconnect</button>` : ''}`); continue }
+      let info = null; try { info = await plAccounts(it) } catch (e) { }
+      if (info) balances[it.id] = info.accts;
+      for (const a of it.accts || []) {
+        const id = plLinks()[PL.keyOf(it.id, a.id)]; if (!id || !acct(id) || acct(id).closed) continue;
+        const mine = x => x.account === a.id, name = acct(id).name;
+        const pp = E.planPlaid(S, id, PL.toRows(d.added.filter(mine)), PL.toRows(d.modified.filter(mine)), d.removed);
+        let posted = 0, dropped = 0;
+        if (pp.update.length || pp.remove.length) commit(() => { for (const u of pp.update) { const t = S.txns.find(x => x.id === u.id); if (!t) continue; if (u.set.sfPending === false) posted++; for (const k in u.set) { if (k === 'sfPending' && !u.set[k]) delete t.sfPending; else t[k] = u.set[k] } } const gone = new Set(pp.remove); dropped = pp.remove.length; S.txns = S.txns.filter(t => !gone.has(t.id)) });
+        const r = importRows(pp.rows, id, fromFor(id));
+        const extra = [posted ? `${posted} pending posted` : '', dropped ? `${dropped} pending dropped by the bank` : ''].filter(Boolean).join(', ');
+        const msg = r.added || r.matched ? r.msg + (extra ? '. ' + extra : '') : extra ? extra[0].toUpperCase() + extra.slice(1) : 'nothing new';
+        const bankA = (info?.accts || []).find(x => x.id === a.id), b = E.balances(S)[id];
+        out.push(`<b>${esc(name)}</b>: ${esc(msg)}${bankA ? `<br><span class="muted">Bank balance ${fmt(bankA.balance)} · OTTO cleared ${fmt(b.cleared)}, with pending ${fmt(b.working)}</span>` : ''}`);
+      }
+      cursors[it.id] = d.cursor;
+    }
+    commit(() => { for (const it of S.plaid.items) { if (cursors[it.id] != null) it.cursor = cursors[it.id]; if (balances[it.id]) it.accts = balances[it.id] } S.plaid.at = Date.now() });
+    modal(`<h3>Bank sync</h3>${out.map(l => `<p style="margin:0 0 10px">${l}</p>`).join('') || '<p class="muted">Nothing linked yet.</p>'}<div class="btns">${S.txns.some(t => t.approved === false) ? '<button data-a="gotoReview">Review transactions</button>' : ''}<button class="pri" data-a="closeModal">Done</button></div>`);
+  } catch (e) { toast(e.message || 'Sync failed') }
+  finally { plBusy = false; syncLabel() }
+}
+// coming back from a bank's own login page (Chase and others): finish connecting
+function plResume() {
+  if (!/[?&]oauth_state_id=/.test(location.search)) return;
+  const saved = lsGet('otto-plaid-link', null); if (!saved?.token) { history.replaceState(null, '', location.pathname + '#settings'); return }
+  plConnect(saved.fixId || null, { token: saved.token, uri: location.href });
 }
 
 // ---------- dialogs ----------
@@ -872,6 +951,10 @@ const A = {
     const r = { match: m }; if (c.startsWith('acct:')) r.transferAcct = c.slice(5); else r.catId = c; if (c === 'rta') r.dir = 'in'; if (mn) r.min = +mn; if (mx) r.max = +mx;
     commit(() => { S.catRules.unshift(r); recheck() }, 'Rule added and applied to transactions waiting for review') },
   importRules: () => $('#rulesInput').click(),
+  bankSync: () => plLinked().length ? plSync() : sfSync(),
+  plSync, plConnect: () => plConnect(), plFix: el => { closeModal(); plConnect(el.dataset.id) },
+  plSaveUrl: () => { const v = ($('#plUrl')?.value || '').trim(); if (v && !/^https:\/\/[^\s/]+/.test(v)) return toast('The address should start with https://'); plSave(p => { if (v) p.url = v.replace(/\/+$/, ''); else delete p.url }, v ? 'Plaid helper address saved' : 'Plaid helper address removed') },
+  plRemove: el => { const it = (S.plaid?.items || []).find(x => x.id === el.dataset.id); if (!it) return; confirmBox(`Remove ${esc(it.org || 'this bank')}?`, 'OTTO stops pulling from this bank through Plaid. Everything already imported stays.', async () => { try { await plCall('/remove', { tok: it.tok }) } catch (e) { } plSave(p => { p.items = p.items.filter(x => x !== it && x.id !== it.id); for (const k in p.links) if (k.startsWith('pl|' + it.id + '|')) delete p.links[k] }, 'Bank removed') }, 'Remove') },
   sfConnect, sfRefresh, sfSync, sfDisconnect: () => confirmBox('Disconnect SimpleFIN?', 'The app stops pulling transactions from your bank. Everything already imported stays. To fully revoke access, also remove this app in SimpleFIN Bridge.', () => commit(() => { delete S.sfin }, 'SimpleFIN disconnected'), 'Disconnect'),
   clearRules: () => confirmBox('Remove all category rules?', 'Your categories and transactions stay as they are. You can undo right after.', () => commit(() => { S.catRules = [] }, 'Rules removed'), 'Remove all'),
   delCatRule: el => commit(() => S.catRules.splice(+el.dataset.id, 1)),
@@ -892,7 +975,7 @@ const A = {
   renamePayee: el => { const p = el.dataset.id; ask('Rename payee', [{ label: 'New name', name: 'n', value: p, req: 1 }], o => commit(() => S.txns.forEach(t => { if (t.payee === p && !t.transferAcct) t.payee = o.n.trim() }), 'Payee renamed')) },
   addRule: () => { const m = $('#ruleMatch').value.trim(), t = $('#ruleTo').value.trim(); if (!m || !t) return toast('Fill in both boxes'); commit(() => S.payeeRules.push({ match: m, to: t }), 'Rule added') },
   delRule: el => commit(() => S.payeeRules.splice(+el.dataset.id, 1)),
-  exportJson: () => download(`otto-backup-${today()}.json`, JSON.stringify(S, (k, v) => k === 'access' ? undefined : v), 'application/json'),
+  exportJson: () => download(`otto-backup-${today()}.json`, JSON.stringify(S, (k, v) => k === 'access' || k === 'tok' ? undefined : v), 'application/json'),
   exportCsv: () => { const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`; const rows = [['Account', 'Date', 'Payee', 'Category Group', 'Category', 'Memo', 'Outflow', 'Inflow', 'Cleared', 'Flag']]; for (const t of [...S.txns].sort((a, b) => a.date < b.date ? -1 : 1)) for (const l of lines(t)) rows.push([acct(t.accountId)?.name, t.date, t.payee, groupOf(l.catId)?.name || '', catName(l.catId), l.memo || t.memo, l.amount < 0 ? dec(-l.amount) : '', l.amount > 0 ? dec(l.amount) : '', t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared', t.flag || '']); download(`otto-transactions-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv') },
   importJson: () => $('#jsonInput').click(),
   fresh: () => confirmBox('Fresh start?', 'This removes all accounts, transactions and assigned amounts but keeps your categories and targets. You can undo right after.', () => { commit(() => { S = normalize({ accounts: [{ id: uid(), name: 'Checking', type: 'Checking' }], groups: S.groups, assigned: {}, txns: [], flagNames: S.flagNames, payeeRules: S.payeeRules, settings: S.settings, ...(S.sfin?.access ? { sfin: { access: S.sfin.access, accts: S.sfin.accts || [], links: {}, last: {} } } : {}) }) }, 'Fresh start — add your accounts'); go('plan') }, 'Start fresh'),
@@ -917,6 +1000,7 @@ document.addEventListener('change', e => {
   if (t.dataset.g) { const d = ui.tEdit.g, k = t.dataset.g; d[k] = k === 'amount' ? Math.max(0, parse(t.value) || 0) : ['wd', 'day', 'every'].includes(k) ? +t.value : t.value; if (k === 'repeat' || (k === 'mode' && d.kind === 'payoff')) renderInsp(); return }
   if (t.dataset.note) { const id = t.dataset.note; commit(() => { catObj(id).note = t.value }); return }
   if (t.dataset.sflink != null) { sfLink(t.dataset.sflink, t.value); return }
+  if (t.dataset.pllink != null) { const k = t.dataset.pllink, v = t.value; plSave(p => { if (v) p.links[k] = v; else delete p.links[k] }); return }
   if (t.dataset.cfield) { const id = ui.focus; if (t.dataset.cfield === 'name') { if (t.value.trim()) commit(() => catObj(id).name = t.value.trim()) } else commit(() => { const g = groupOf(id), ng = S.groups.find(x => x.id === t.value); if (ng && ng !== g) { const c = catObj(id); g.cats = g.cats.filter(x => x !== c); ng.cats.push(c) } }); return }
   if (t.dataset.flagname) { commit(() => { if (t.value.trim()) S.flagNames[t.dataset.flagname] = t.value.trim(); else delete S.flagNames[t.dataset.flagname] }); return }
   const c = t.dataset.c;
@@ -935,7 +1019,7 @@ document.addEventListener('change', e => {
   if (t.id === 'rulesInput' && t.files[0]) { const file = t.files[0]; t.value = ''; file.text().then(txt => { let pack; try { pack = JSON.parse(txt) } catch { return toast('That file is not valid JSON') } if (pack.kind !== 'envelope-rules') return toast('That is not a rules file');
     let res, rv; try { commit(() => { res = applyRulePack(S, pack, uid); rv = recheck() }) } catch (e) { return toast(e.message) }
     toast(`Added ${res.nRules} rules and ${res.nRen} renames${res.made.length ? `, ${res.made.length} new categories` : ''}${rv.ok + rv.flagged ? `. ${rv.ok} waiting transactions sorted, ${rv.flagged} still need review` : ''}`) }) }
-  if (t.id === 'jsonInput' && t.files[0]) { t.files[0].text().then(x => { try { const o = JSON.parse(x); if (!o.groups || !o.txns || !o.accounts) throw 0; confirmBox('Restore this backup?', `It has ${o.accounts.length} accounts and ${o.txns.length} transactions, and replaces your current budget. You can undo right after.`, () => commit(() => { const keep = S.sfin; S = normalize(o); if (keep?.access && !S.sfin?.access) S.sfin = { ...(S.sfin || {}), access: keep.access } }, 'Backup restored'), 'Restore') } catch (err) { toast('That backup could not be read') } }); t.value = '' }
+  if (t.id === 'jsonInput' && t.files[0]) { t.files[0].text().then(x => { try { const o = JSON.parse(x); if (!o.groups || !o.txns || !o.accounts) throw 0; confirmBox('Restore this backup?', `It has ${o.accounts.length} accounts and ${o.txns.length} transactions, and replaces your current budget. You can undo right after.`, () => commit(() => { const keep = S.sfin, keepPl = S.plaid; S = normalize(o); if (keep?.access && !S.sfin?.access) S.sfin = { ...(S.sfin || {}), access: keep.access }; if (keepPl?.items?.length && !(S.plaid?.items || []).some(x => x.tok)) S.plaid = keepPl }, 'Backup restored'), 'Restore') } catch (err) { toast('That backup could not be read') } }); t.value = '' }
   if (t.name === 'xfer' && t.closest('#txf')) { const f = t.closest('#txf'), o = acct(t.value), from = acct(f.acc.value); const noCat = o && from && onBudget(o) === onBudget(from); f.cat.disabled = !!noCat; if (noCat) f.cat.value = ''; if (o) f.payee.value = 'Transfer : ' + o.name; else if (/^Transfer\s*:/i.test(f.payee.value)) f.payee.value = '' }
   if (t.name === 'cat' && t.closest('#txf')) { $('#splits').hidden = t.value !== 'split'; if (t.value === 'split') splitLeft() }
   if (t.name === 'payee' && t.closest('#txf')) { const f = t.closest('#txf'); const sg = makeSuggester(S)(t.value.trim()); const mem = sg && sg.catId; if (mem && !f.cat.value && f.cat.querySelector(`option[value="${mem}"]`)) f.cat.value = mem }
@@ -1012,7 +1096,7 @@ let dueChecked = false;
 function afterLoad() {
   if (!gotMeta || !gotTx) return;
   normalize(S);
-  if (!dueChecked) { dueChecked = true; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before) } }
+  if (!dueChecked) { dueChecked = true; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before) } setTimeout(plResume, 0) }
   ver++; sched();
 }
 onAuthStateChanged(auth, u => {
