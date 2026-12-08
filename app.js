@@ -1226,12 +1226,12 @@ document.addEventListener('touchcancel', () => { if (swipe) { swipe.row.style.tr
 document.head.insertAdjacentHTML('beforeend', `<style>tr.tx{will-change:transform}tr.tx.swr td{background:rgba(31,71,51,.16)!important}tr.tx.swl td{background:rgba(210,174,92,.3)!important}.swhint{display:none}@media(max-width:760px){.swhint{display:inline}}</style>`);
 // phones: pull down from the top of the screen to refresh (reloads OTTO and checks the bank right away)
 let pull = null;
-const pullEl = () => document.getElementById('ptr') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'ptr', innerHTML: '<span>↻</span>' }));
+const pullEl = () => document.getElementById('ptr') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'ptr', innerHTML: '<span>$</span>' }));
 document.addEventListener('touchstart', e => { pull = null; if (e.touches.length !== 1 || window.scrollY > 0 || $('#ov')?.classList.contains('on') || $('#app')?.classList.contains('inspopen') || e.target.closest('.insp') || e.target.closest('input,select,textarea,.chart,.scard .list,[style*="overflow:auto"]')) return; pull = { y: e.touches[0].clientY, x: e.touches[0].clientX, d: 0 } }, { passive: true });
 document.addEventListener('touchmove', e => {
   if (!pull) return; const dy = e.touches[0].clientY - pull.y, dx = Math.abs(e.touches[0].clientX - pull.x);
   if (window.scrollY > 0 || dy < 0 || dx > dy) { pullEl().style.cssText = ''; pull = null; return }
-  pull.d = Math.min(120, dy * 0.5); const el = pullEl(); el.style.transform = `translate(-50%, ${pull.d - 50}px) rotate(${pull.d * 3}deg)`; el.style.opacity = Math.min(1, pull.d / 60); el.classList.toggle('go', pull.d >= 70);
+  pull.d = Math.min(120, dy * 0.5); const el = pullEl(); el.style.transform = `translate(-50%, ${pull.d - 50}px) rotateY(${pull.d * 4}deg)`; el.style.opacity = Math.min(1, pull.d / 60); el.classList.toggle('go', pull.d >= 70);
 }, { passive: true });
 document.addEventListener('touchend', () => {
   if (!pull) return; const go = pull.d >= 70; pull = null; const el = pullEl();
@@ -1240,7 +1240,7 @@ document.addEventListener('touchend', () => {
   try { sessionStorage.setItem('otto-pull', '1') } catch (e) { }
   setTimeout(() => location.reload(), 250);
 });
-document.head.insertAdjacentHTML('beforeend', `<style>#ptr{position:fixed;top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translate(-50%,-60px);width:40px;height:40px;border-radius:50%;background:var(--panel);box-shadow:0 2px 10px rgba(0,0,0,.18);display:grid;place-items:center;z-index:60;opacity:0;color:var(--side);font-size:22px;font-weight:700;pointer-events:none}#ptr.go{color:var(--gold)}#ptr.spin span{animation:ptrs .7s linear infinite}@keyframes ptrs{to{transform:rotate(360deg)}}</style>`);
+document.head.insertAdjacentHTML('beforeend', `<style>#ptr{position:fixed;top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translate(-50%,-60px);width:42px;height:42px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f7e2a3 0%,#e2c26f 35%,#c99a3a 70%,#a8792a 100%);border:2px solid #b8893a;box-shadow:inset 0 0 0 3px rgba(255,240,190,.55),inset 0 -3px 5px rgba(120,80,20,.35),0 3px 10px rgba(0,0,0,.25);display:grid;place-items:center;z-index:60;opacity:0;pointer-events:none}#ptr span{color:#7a5416;font:800 21px/1 Georgia,serif;text-shadow:0 1px 0 rgba(255,240,190,.8)}#ptr.go{box-shadow:inset 0 0 0 3px rgba(255,240,190,.7),inset 0 -3px 5px rgba(120,80,20,.35),0 0 14px rgba(210,174,92,.9)}#ptr.spin{animation:ptrs .8s linear infinite}@keyframes ptrs{from{transform:translate(-50%,20px) rotateY(0)}to{transform:translate(-50%,20px) rotateY(360deg)}}</style>`);
 // chart tooltips
 document.addEventListener('mousemove', e => { const el = e.target.closest?.('[data-tip]'), tip = $('#tip'); if (!el) { tip.style.display = 'none'; return } tip.textContent = el.dataset.tip; tip.style.display = 'block'; const x = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14); tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px' });
 
