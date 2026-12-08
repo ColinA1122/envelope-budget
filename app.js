@@ -311,7 +311,8 @@ function vAccount() {
   <span class="sp"></span>${[['all', 'All'], ['uncl', `Uncleared${nUncl ? ' ' + nUncl : ''}`], ['unap', `Needs review${nUnap ? ' ' + nUnap : ''}`], ['uncat', `Needs category${nUncat ? ' ' + nUncat : ''}`], ['flag', 'Flagged']].map(([k, l]) => `<button class="chip ${ui.quick === k ? 'on' : ''}" data-a="quick" data-id="${k}">${l}</button>`).join('')}
   <select data-c="range" style="width:auto;min-height:30px">${[['all', 'All dates'], ['thisMonth', 'This month'], ['last3', 'Last 3 months'], ['thisYear', 'This year'], ['lastYear', 'Last year']].map(([k, l]) => `<option value="${k}" ${ui.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <input data-q="1" id="search" placeholder="Search…" value="${esc(ui.q)}" style="width:170px;min-height:30px"></div>`;
-  if (nUnap) h += `<div class="banner info"><span>${nUnap} transaction${nUnap > 1 ? 's need' : ' needs'} your review. Fix the category or accept it; the app remembers your choice.</span><button data-a="quick" data-id="unap">Review</button><button data-a="recheck">Re-check with rules</button><button data-a="approveAll">Accept all</button></div>`;
+  if (!all && a && !a.closed && onBudget(a)) h += recBanner(a);
+  if (nUnap) h += `<div class="banner info"><span>${nUnap} transaction${nUnap > 1 ? 's need' : ' needs'} your review. Fix the category or accept it; the app remembers your choice.<span class="swhint"> Swipe right to approve, left to edit.</span></span><button data-a="quick" data-id="unap">Review</button><button data-a="recheck">Re-check with rules</button><button data-a="approveAll">Accept all</button></div>`;
   if (nUncat && base.some(t => needsCat(t) && t.approved !== false)) h += `<div class="banner"><span>${nUncat} transaction${nUncat > 1 ? 's need' : ' needs'} a category.</span><button data-a="quick" data-id="uncat">Show them</button><button data-a="recheck">Auto-categorize</button></div>`;
   if (ui.txSel.size) h += `<div class="bulk"><b>${ui.txSel.size} selected</b><button data-a="bApprove">Approve</button><button data-a="bClear">Mark cleared</button><button data-a="bUnclear">Mark uncleared</button><select data-c="bCat"><option value="">Categorize as…</option>${catOptions('', true)}</select><select data-c="bFlag"><option value="">Flag…</option><option value="none">No flag</option>${FLAGS.map(f => `<option value="${f}">${esc(flagName(f))}</option>`).join('')}</select><select data-c="bXfer"><option value="">Transfer to account…</option>${S.accounts.filter(x => !x.closed).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><select data-c="bMove"><option value="">Move to account…</option>${S.accounts.filter(x => !x.closed).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button class="danger" data-a="bDelete">Delete</button><button class="ghost" data-a="bNone">Clear</button></div>`;
   h += `<table class="reg"><thead><tr><th class="ck"><input type="checkbox" data-a="txSelAll" aria-label="Select all"></th><th class="hide-s">⚑</th>${all ? '<th class="hide-s">Account</th>' : ''}<th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Memo</th><th class="r hide-s">Outflow</th><th class="r hide-s">Inflow</th>${all ? '' : '<th class="r hide-s">Balance</th>'}<th></th></tr></thead><tbody>`;
@@ -445,10 +446,11 @@ function rrange() {
 const monthsIn = (a, b) => { const r = []; for (let m = a; m <= b; m = addM(m, 1)) r.push(m); return r };
 const SER = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
 function vReflect() {
-  const tabs = [['months', 'This vs Last Month'], ['breakdown', 'Spending Breakdown'], ['trends', 'Spending Trends'], ['networth', 'Net Worth'], ['ivx', 'Income v Expense'], ['bills', 'Bills & Subscriptions'], ['aom', 'Age of Money']];
+  const tabs = [['months', 'This vs Last Month'], ['breakdown', 'Spending Breakdown'], ['trends', 'Spending Trends'], ['networth', 'Net Worth'], ['ivx', 'Income v Expense'], ['bills', 'Bills & Subscriptions'], ['loans', 'Loan Payoff'], ['aom', 'Age of Money']];
   let h = `<div class="rtabs">${tabs.map(([k, l]) => `<a href="#reflect/${k}" class="${ui.reflect === k ? 'on' : ''}">${l}</a>`).join('')}</div><div class="rbody">`;
   if (ui.reflect === 'months') return h + rMonths() + '</div>';
   if (ui.reflect === 'bills') return h + rBills() + '</div>';
+  if (ui.reflect === 'loans') return h + rLoans() + '</div>';
   h += `<div class="toolbar" style="border:0;padding:0;background:none"><select data-c="rrange" style="width:auto">${RR.map(([k, l]) => `<option value="${k}" ${ui.rrange === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
   const [from, to] = rrange(), months = monthsIn(from, to);
   if (ui.reflect === 'breakdown') h += rBreakdown(from, to, months);
@@ -575,6 +577,53 @@ function rIvx(months) {
   const expT = sum(expAll); const net = {}; for (const m of months) net[m] = (incT[m] || 0) + (expT[m] || 0);
   return h + row('Total expenses', expT, 't') + row('Net income', net, 't') + '</table></div>';
 }
+// ---------- loan payoff planner ----------
+// month by month: interest on the balance, then the payment. Returns { months, interest, series (balance after each month), never }
+function amortize(bal, apr, pay) {
+  const r = (apr || 0) / 1200, series = [bal]; let interest = 0, m = 0;
+  if (bal > 0 && pay <= bal * r) return { months: Infinity, interest: Infinity, series, never: true };
+  while (bal > 0.5 && m < 600) { const i = bal * r; interest += i; bal = bal + i - pay; m++; series.push(Math.max(0, bal)) }
+  return { months: m, interest: Math.round(interest), series };
+}
+const addMonthsLabel = n => monthName(addM(curM(), n));
+const yrsMo = n => { const y = Math.floor(n / 12), mo = n % 12; return [y ? `${y} yr${y > 1 ? 's' : ''}` : '', mo ? `${mo} mo` : ''].filter(Boolean).join(' ') || '0 mo' };
+function loanSuggestions() {
+  const have = new Set((S.settings.loans || []).map(l => l.from).filter(Boolean));
+  let r; try { r = findRecurring(S, today(), []) } catch (e) { return [] }
+  return r.items.filter(x => /loan|car payment|mortgage|auto|finance|education|navient|nelnet|mohela|sallie|aidvantage/i.test(x.payee + ' ' + x.catName) && !/rent/i.test(x.catName) && !have.has(x.key)).slice(0, 4);
+}
+function rLoans() {
+  const loans = S.settings.loans || [];
+  const sug = loanSuggestions();
+  let h = `<div class="panel"><span class="muted">Loan payoff planner</span><p class="muted" style="margin:6px 0 0">Enter what you owe, the interest rate (APR) and your monthly payment. Then try an extra amount each month to see how much sooner you'd be done and how much interest you'd save.</p>
+    ${sug.length ? `<div class="btns" style="justify-content:flex-start;flex-wrap:wrap">${sug.map(x => `<button data-a="loanAdd" data-id="${esc(x.key)}" data-name="${esc(x.payee)}" data-pay="${x.amount}">+ ${esc(x.payee)} (${fmt(x.amount)}/mo)</button>`).join('')}</div>` : ''}
+    <div class="btns" style="justify-content:flex-start"><button class="${sug.length ? '' : 'pri'}" data-a="loanAdd">+ Add a loan</button></div></div>`;
+  if (!loans.length) return h;
+  let totNow = 0, totNew = 0, worst = 0, worstNew = 0, bal = 0, never = 0;
+  for (const l of loans) {
+    const base = amortize(l.balance || 0, l.apr || 0, l.payment || 0), fast = amortize(l.balance || 0, l.apr || 0, (l.payment || 0) + (l.extra || 0));
+    bal += l.balance || 0;
+    if (!base.never) { totNow += base.interest; worst = Math.max(worst, base.months) } else if (l.balance > 0 && l.payment > 0) never++;
+    if (!fast.never) { totNew += fast.interest; worstNew = Math.max(worstNew, fast.months) }
+    const ok = l.balance > 0 && l.payment > 0;
+    const res = !ok ? '<p class="muted" style="margin:8px 0 0">Fill in the balance and monthly payment to see your payoff date.</p>'
+      : base.never ? `<p class="neg" style="margin:8px 0 0">This payment doesn't cover the monthly interest (${fmt(Math.round((l.balance || 0) * (l.apr || 0) / 1200))}), so the loan never gets paid off.</p>`
+      : `<div class="loanres"><div><span class="muted">Paid off</span><b>${addMonthsLabel(base.months)}</b><span class="muted">${yrsMo(base.months)} · ${fmt(base.interest)} interest</span></div>${l.extra > 0 && !fast.never ? `<div class="gain"><span class="muted">With +${fmt(l.extra)}/mo</span><b>${addMonthsLabel(fast.months)}</b><span>${yrsMo(base.months - fast.months)} sooner · saves ${fmt(base.interest - fast.interest)}</span></div>` : ''}</div>${loanChart(base.series, l.extra > 0 && !fast.never ? fast.series : null)}`;
+    h += `<div class="panel loan" style="margin-top:14px"><div class="btns" style="justify-content:space-between;margin:0 0 8px"><input class="lname" data-loan="${l.id}" data-k="name" value="${esc(l.name)}" aria-label="Loan name"><button class="ghost danger" data-a="loanDel" data-id="${l.id}">Remove</button></div>
+      <div class="lgrid"><label>Balance owed<input data-loan="${l.id}" data-k="balance" inputmode="decimal" value="${l.balance ? dec(l.balance) : ''}" placeholder="0.00"></label><label>Interest rate (APR %)<input data-loan="${l.id}" data-k="apr" inputmode="decimal" value="${l.apr ?? ''}" placeholder="e.g. 6.5"></label><label>Monthly payment<input data-loan="${l.id}" data-k="payment" inputmode="decimal" value="${l.payment ? dec(l.payment) : ''}" placeholder="0.00"></label><label>Extra each month<input data-loan="${l.id}" data-k="extra" inputmode="decimal" value="${l.extra ? dec(l.extra) : ''}" placeholder="0.00"></label></div>${res}</div>`;
+  }
+  if (loans.length > 1) h += `<div class="panel" style="margin-top:14px"><span class="muted">All loans</span><div class="hero num">${fmt(bal)}</div><span class="muted">owed${never ? ` · ${never} loan${never > 1 ? 's' : ''} won't be paid off at the current payment` : ` · debt-free ${worst ? addMonthsLabel(worst) : '—'} · ${fmt(totNow)} total interest${totNew < totNow ? ` · with extra payments: ${addMonthsLabel(worstNew)}, saves ${fmt(totNow - totNew)}` : ''}`}</span></div>`;
+  return h;
+}
+function loanChart(a, b) {
+  const W = 640, H = 170, pl = 56, pb = 22, pt = 8, n = a.length - 1 || 1, max = Math.max(1, a[0]);
+  const x = i => pl + (W - pl) * i / n, y = v => pt + (H - pt - pb) * (1 - v / max);
+  const line = (s, col, dash) => `<polyline points="${s.map((v, i) => `${x(i)},${y(v)}`).join(' ')}" fill="none" stroke="var(${col})" stroke-width="2.5" ${dash ? 'stroke-dasharray="6 5"' : ''}/>`;
+  let g = ''; for (const v of [0, max / 2, max]) g += `<line class="grid" x1="${pl}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${pl - 6}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
+  const ticks = [0, Math.round(n / 2), n]; for (const i of ticks) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === n ? 'end' : 'middle'}">${monthName(addM(curM(), i), 1).replace(' 20', " '")}</text>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Balance over time" style="margin-top:10px">${g}${line(a, '--s8')}${b ? line(b, '--s1', true) : ''}</svg><div class="legend"><span><i style="background:var(--s8)"></i>Current plan</span>${b ? '<span><i style="background:var(--s1)"></i>With extra payment</span>' : ''}</div>`;
+}
+document.head.insertAdjacentHTML('beforeend', `<style>.loan .lname{font-weight:600;font-size:16px;border:0;background:none;padding:2px 0;max-width:70%}.lgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.loanres{display:flex;gap:28px;flex-wrap:wrap;margin-top:12px}.loanres div{display:flex;flex-direction:column}.loanres b{font-size:20px;margin:2px 0}.loanres .gain b{color:var(--s1)}.loanres .gain span:last-child{color:#2f7a4f;font-weight:600;font-size:13px}@media(max-width:760px){.lgrid{grid-template-columns:1fr 1fr}.loanres{gap:16px}}</style>`);
 function rAom(months) {
   const vals = months.map(m => E.ageOfMoney(S, `${m}-31`) || 0); const now = E.ageOfMoney(S, today());
   return `<div class="panel"><span class="muted">Age of Money</span><div class="hero">${now == null ? '—' : now + ' days'}</div><p class="muted">How long money sits in your budget before you spend it, averaged over your last 10 spends. Aim for 30+ days: you\'d be spending last month\'s income.</p>${barChart(months, vals, { color: '--s3', fmt: v => v + ' days', tick: v => v + 'd' })}</div>`;
@@ -836,12 +885,27 @@ function editAccount(id) {
     d.querySelector('#delA').onclick = () => { closeModal(); confirmBox('Delete account?', `This permanently deletes ${esc(a.name)}${n ? ` and its ${n} transactions` : ''}. Transfers to it lose their other side.`, () => { commit(() => { S.accounts = S.accounts.filter(x => x.id !== id); S.txns = S.txns.filter(t => t.accountId !== id); S.txns.forEach(t => { if (t.transferAcct === id) { delete t.transferAcct; delete t.transferId } }); S.scheduled = S.scheduled.filter(s => s.accountId !== id && s.transferAcct !== id); delete S.ccMeta[id]; for (const k in S.assigned) delete S.assigned[k][ccId(id)] }, 'Account deleted'); go('acct/all') }, 'Delete') };
   });
 }
-function reconcile() {
-  const a = acct(ui.acct), b = E.balances(S)[a.id];
+// the bank's balance for an account linked through Plaid (from the last sync), or null
+function plBank(accId) {
+  for (const [k, id] of Object.entries(plLinks())) { if (id !== accId) continue; const [, item, acc] = k.split('|'); const x = (S.plaid?.items || []).find(i => i.id === item)?.accts?.find(y => y.id === acc); if (x) return x.balance }
+  return null;
+}
+// a reminder when an account hasn't been reconciled for 30+ days
+function recBanner(a) {
+  const ts = S.txns.filter(t => t.accountId === a.id); if (!ts.length) return '';
+  const since = a.lastReconciled || ts.reduce((m, t) => t.date < m ? t.date : m, today()), days = E.daysBetween(since, today());
+  if (days < 30) return '';
+  const bank = plBank(a.id), cl = E.balances(S)[a.id].cleared;
+  const cmp = bank == null ? '' : bank === cl ? ` Your bank shows <b>${fmt(bank)}</b>, which matches OTTO ✓` : ` Your bank shows <b>${fmt(bank)}</b>; OTTO's cleared balance is <b>${fmt(cl)}</b> (off by ${fmt(bank - cl)}).`;
+  return `<div class="banner"><span>${a.lastReconciled ? `Last reconciled ${days} days ago.` : 'This account has never been reconciled.'}${cmp}</span><button data-a="recNow">${bank != null && bank === cl ? 'Reconcile now' : 'Reconcile'}</button></div>`;
+}
+function reconcile(preset) {
+  const a = acct(ui.acct), b = E.balances(S)[a.id]; if (typeof preset !== 'number') preset = null;
   modal(`<h3>Reconcile ${esc(a.name)}</h3><p style="margin:0">Is your current bank balance <b>${fmt(b.cleared)}</b>?</p><p class="muted" style="margin:0">Use the cleared (posted) balance from your bank, not including pending transactions.</p><div class="btns"><button id="no">No</button><button class="pri" id="yes">Yes</button></div>`, d => {
     const finish = adj => { closeModal(); commit(() => { if (adj) S.txns.push({ id: uid(), date: today(), accountId: a.id, payee: 'Reconciliation Balance Adjustment', catId: onBudget(a) ? 'rta' : null, memo: '', amount: adj, cleared: 'c', approved: true }); for (const t of S.txns) if (t.accountId === a.id && t.cleared === 'c') t.cleared = 'r'; acct(a.id).lastReconciled = today() }, 'Reconciled 🔒') };
     d.querySelector('#yes').onclick = () => finish(0);
-    d.querySelector('#no').onclick = () => { d.innerHTML = `<h3>What's your bank balance?</h3><form id="mf" class="tf"><label>Cleared balance at the bank<input name="v" inputmode="decimal" required></label><p class="muted" id="diff" style="margin:0">Mark transactions that have cleared the bank (the C column), then compare again. Or create an adjustment for the difference.</p><div class="btns"><button type="button" data-a="closeModal">Close and review</button><button class="pri">Create adjustment &amp; finish</button></div></form>`; const f = d.querySelector('#mf'); f.v.focus(); f.v.oninput = () => { const v = parse(f.v.value); if (!isNaN(v)) d.querySelector('#diff').textContent = v === b.cleared ? 'Balances match.' : `Difference: ${fmt(v - b.cleared)}. Look for missing or uncleared transactions, or create an adjustment.` }; f.onsubmit = e => { e.preventDefault(); const v = parse(f.v.value); if (isNaN(v)) return; finish(v - b.cleared) } };
+    if (preset != null && preset !== b.cleared) setTimeout(() => d.querySelector('#no')?.click(), 0);
+    d.querySelector('#no').onclick = () => { d.innerHTML = `<h3>What's your bank balance?</h3><form id="mf" class="tf"><label>Cleared balance at the bank<input name="v" inputmode="decimal" required></label><p class="muted" id="diff" style="margin:0">Mark transactions that have cleared the bank (the C column), then compare again. Or create an adjustment for the difference.</p><div class="btns"><button type="button" data-a="closeModal">Close and review</button><button class="pri">Create adjustment &amp; finish</button></div></form>`; const f = d.querySelector('#mf'); f.v.focus(); if (preset != null) setTimeout(() => { f.v.value = dec(preset); f.v.oninput() }, 0); f.v.oninput = () => { const v = parse(f.v.value); if (!isNaN(v)) d.querySelector('#diff').textContent = v === b.cleared ? 'Balances match.' : `Difference: ${fmt(v - b.cleared)}. Look for missing or uncleared transactions, or create an adjustment.` }; f.onsubmit = e => { e.preventDefault(); const v = parse(f.v.value); if (isNaN(v)) return; finish(v - b.cleared) } };
   });
 }
 // shared by file import and SimpleFIN: date filter, dedupe, rules, transfers, automatic review. One undo step.
@@ -1014,7 +1078,10 @@ const A = {
   flagCycle: el => commit(() => { const t = S.txns.find(x => x.id === el.dataset.id); const i = FLAGS.indexOf(t.flag); t.flag = i === FLAGS.length - 1 ? '' : FLAGS[i + 1] }),
   quick: el => { ui.quick = el.dataset.id; ui.limit = 200; render() }, moreTx: () => { ui.limit += 300; render() },
   reconcile, importFile: () => $('#impInput').click(),
+  recNow: () => { const a = acct(ui.acct); if (!a) return; const bank = plBank(a.id), cl = E.balances(S)[a.id].cleared; if (bank != null && bank === cl) return commit(() => { for (const t of S.txns) if (t.accountId === a.id && t.cleared === 'c') t.cleared = 'r'; acct(a.id).lastReconciled = today() }, 'Reconciled 🔒 matches the bank'); reconcile(bank == null ? null : bank) },
   // reflect
+  loanAdd: el => { const id = uid(); commit(() => { (S.settings.loans ||= []).push({ id, name: el.dataset.name || 'New loan', balance: 0, apr: null, payment: +el.dataset.pay || 0, extra: 0, ...(el.dataset.id ? { from: el.dataset.id } : {}) }) }); setTimeout(() => $(`[data-loan="${id}"][data-k="balance"]`)?.focus(), 50) },
+  loanDel: el => { const l = (S.settings.loans || []).find(x => x.id === el.dataset.id); if (!l) return; confirmBox(`Remove ${esc(l.name)}?`, 'Only the planner entry is removed; nothing else changes.', () => commit(() => { S.settings.loans = S.settings.loans.filter(x => x !== l && x.id !== l.id) }, 'Loan removed'), 'Remove') },
   notBill: el => commit(() => { const s = S.settings; s.notBills = [...new Set([...(s.notBills || []), el.dataset.id])] }, 'Hidden from Bills & Subscriptions'),
   unhideBill: el => commit(() => { S.settings.notBills = (S.settings.notBills || []).filter(k => k !== el.dataset.id) }, 'Shown again'),
   showHiddenBills: () => { ui.billsHidden = !ui.billsHidden; render() },
@@ -1041,6 +1108,7 @@ document.addEventListener('click', e => {
   const row = e.target.closest('tr.cat');
   if (row && !e.target.closest('input,button')) { const id = row.dataset.cat; ui.sel.clear(); ui.tEdit = null; ui.focus = ui.focus === id ? null : id; render(); if (ui.focus) openSheet(); return }
   const tx = e.target.closest('tr.tx');
+  if (tx && Date.now() - swipeAt < 500) return;
   if (tx && !e.target.closest('input,button')) { ui.edit = tx.dataset.tx; ui.editSched = null; render() }
 });
 $('#ov').addEventListener('mousedown', e => { if (e.target.id === 'ov') closeModal() });
@@ -1052,6 +1120,7 @@ document.addEventListener('change', e => {
   if (t.dataset.sflink != null) { sfLink(t.dataset.sflink, t.value); return }
   if (t.dataset.pllink != null) { const k = t.dataset.pllink, v = t.value; plSave(p => { if (v) p.links[k] = v; else delete p.links[k] }); return }
   if (t.dataset.cfield) { const id = ui.focus; if (t.dataset.cfield === 'name') { if (t.value.trim()) commit(() => catObj(id).name = t.value.trim()) } else commit(() => { const g = groupOf(id), ng = S.groups.find(x => x.id === t.value); if (ng && ng !== g) { const c = catObj(id); g.cats = g.cats.filter(x => x !== c); ng.cats.push(c) } }); return }
+  if (t.dataset.loan) { const l = (S.settings.loans || []).find(x => x.id === t.dataset.loan), k = t.dataset.k; if (!l) return; let v = t.value.trim(); if (k === 'name') { if (!v) return; commit(() => { l.name = v }); return } if (k === 'apr') { v = v.replace('%', ''); const n = v === '' ? null : +v; if (n != null && (isNaN(n) || n < 0 || n > 100)) return toast('Enter the rate as a percent, like 6.5'); commit(() => { l.apr = n }); return } const c = v === '' ? 0 : parse(v); if (isNaN(c) || c < 0) return toast('Enter an amount'); commit(() => { l[k] = c }); return }
   if (t.dataset.flagname) { commit(() => { if (t.value.trim()) S.flagNames[t.dataset.flagname] = t.value.trim(); else delete S.flagNames[t.dataset.flagname] }); return }
   const c = t.dataset.c;
   if (c === 'range') { ui.range = t.value; render() }
@@ -1094,6 +1163,25 @@ document.addEventListener('keydown', e => {
   if (e.key === '[' && ui.route === 'plan') A.prevM(); if (e.key === ']' && ui.route === 'plan') A.nextM();
 });
 matchMedia('(max-width:760px)').addEventListener?.('change', () => { if (ui.route === 'reflect' && (ui.reflect === 'ivx' || ui.reflect === 'networth')) render() });
+// phones: swipe a transaction right to approve it, left to open it in a window (category, memo, amount...)
+let swipe = null, swipeAt = 0;
+document.addEventListener('touchstart', e => { const row = e.target.closest?.('tr.tx'); if (!row || e.touches.length !== 1 || e.target.closest('input,button,select,textarea')) { swipe = null; return } swipe = { row, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, lock: null } }, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!swipe) return; const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  if (swipe.lock == null && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) swipe.lock = Math.abs(dx) > Math.abs(dy) * 1.4 ? 'x' : 'y';
+  if (swipe.lock !== 'x') return;
+  swipe.dx = Math.max(-140, Math.min(140, dx)); swipe.row.style.transform = `translateX(${swipe.dx}px)`;
+  swipe.row.classList.toggle('swr', swipe.dx > 80); swipe.row.classList.toggle('swl', swipe.dx < -80);
+}, { passive: true });
+document.addEventListener('touchend', () => {
+  if (!swipe) return; const { row, dx, lock } = swipe; swipe = null;
+  row.style.transition = 'transform .18s'; row.style.transform = ''; setTimeout(() => { row.style.transition = '' }, 200); row.classList.remove('swr', 'swl');
+  if (lock !== 'x') return; swipeAt = Date.now(); const id = row.dataset.tx, t = S.txns.find(x => x.id === id); if (!t) return;
+  if (dx > 80) { if (t.approved === false) commit(() => { const x = S.txns.find(y => y.id === id); x.approved = true; delete x.review }, `Approved ${t.payee}`); else toast('Already approved') }
+  else if (dx < -80) txPop(id);
+});
+document.addEventListener('touchcancel', () => { if (swipe) { swipe.row.style.transform = ''; swipe.row.classList.remove('swr', 'swl'); swipe = null } });
+document.head.insertAdjacentHTML('beforeend', `<style>tr.tx{will-change:transform}tr.tx.swr td{background:rgba(31,71,51,.16)!important}tr.tx.swl td{background:rgba(210,174,92,.3)!important}.swhint{display:none}@media(max-width:760px){.swhint{display:inline}}</style>`);
 // chart tooltips
 document.addEventListener('mousemove', e => { const el = e.target.closest?.('[data-tip]'), tip = $('#tip'); if (!el) { tip.style.display = 'none'; return } tip.textContent = el.dataset.tip; tip.style.display = 'block'; const x = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14); tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px' });
 
