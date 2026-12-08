@@ -367,14 +367,42 @@ export function planImport(S, accountId, rows) {
     const importId = r.fitid ? 'f:' + r.fitid : 'h:' + key + '|' + seen[key];
     if (ids.has(importId)) { dupes++; continue }
     const i = free.findIndex(t => t.amount === r.amount && Math.abs(daysBetween(t.date, r.date)) <= 10);
-    if (i >= 0) { match.push({ id: free[i].id, importId }); free.splice(i, 1); continue }
+    if (i >= 0) { match.push({ id: free[i].id, importId, pending: !!r.pending }); free.splice(i, 1); continue }
     let j = -1, best = 99; other.forEach((t, k) => { const dd = Math.abs(daysBetween(t.date, r.date)); if (t.amount === r.amount && src(t.importId) !== src(importId) && dd <= 3 && dd < best) { j = k; best = dd } });
-    if (j >= 0) { match.push({ id: other[j].id, importId, alt: true }); other.splice(j, 1); continue }
+    if (j >= 0) { match.push({ id: other[j].id, importId, alt: true, pending: !!r.pending }); other.splice(j, 1); continue }
     const payee = applyRules(S, cleanPayee(r.payee));
     const mem = memory[payee.toLowerCase()];
-    add.push({ id: uid(), date: r.date, accountId, payee, memo: r.memo || '', amount: r.amount, catId: mem ? mem : null, cleared: 'c', approved: false, flag: '', importId, importPayee: r.payee });
+    const nt = { id: uid(), date: r.date, accountId, payee, memo: r.memo || '', amount: r.amount, catId: mem ? mem : null, cleared: r.pending ? 'u' : 'c', approved: false, flag: '', importId, importPayee: r.payee };
+    if (r.pending) nt.sfPending = true;
+    add.push(nt);
   }
   return { add, match, dupes };
+}
+
+// Pending bank charges already in the budget (sfPending) vs. a fresh bank feed for that account.
+// - still pending: amount/date follow the bank
+// - posted (same id, or a new posted charge with the same amount, or same store within 30% for tips): becomes that posted charge, keeping your category and notes
+// - gone from the feed with nothing posted: the hold was dropped, so it is removed (only if the feed covers its date)
+// Returns { update: [{id, set}], remove: [ids], rows: feed rows still to import }
+export function planPending(S, accountId, rows, coveredFrom) {
+  const pend = S.txns.filter(t => t.accountId === accountId && t.sfPending);
+  const known = new Set(S.txns.filter(t => t.accountId === accountId).flatMap(t => [t.importId, t.importAlt]).filter(Boolean));
+  let left = [...rows]; const update = [], remove = [];
+  const fid = r => 'f:' + r.fitid, key = p => String(p || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 6);
+  const take = r => { left = left.filter(x => x !== r) };
+  const posted = (t, r, alt) => { const set = { amount: r.amount, date: r.date, cleared: t.cleared === 'r' ? 'r' : 'c', sfPending: false, importId: fid(r) }; if (alt) set.importAlt = t.importId; if (t.splits && r.amount !== t.amount) delete set.amount; update.push({ id: t.id, set }); take(r) };
+  for (const t of pend) {
+    const same = left.find(r => fid(r) === t.importId);
+    if (same && !same.pending) { posted(t, same, false); continue }
+    if (same) { const set = {}; if (same.amount !== t.amount && !t.splits) set.amount = same.amount; if (same.date !== t.date) set.date = same.date; if (Object.keys(set).length) update.push({ id: t.id, set }); take(same); continue }
+    const cands = left.filter(r => !r.pending && r.fitid && !known.has(fid(r)) && Math.sign(r.amount) === Math.sign(t.amount) && daysBetween(t.date, r.date) >= -2 && daysBetween(t.date, r.date) <= 10);
+    const near = (a, b) => Math.abs(daysBetween(t.date, a.date)) - Math.abs(daysBetween(t.date, b.date));
+    let m = cands.filter(r => r.amount === t.amount).sort(near)[0];
+    if (!m) m = cands.filter(r => key(r.payee) && key(r.payee) === key(t.importPayee) && Math.abs(r.amount - t.amount) <= Math.abs(t.amount) * 0.3).sort(near)[0];
+    if (m) { posted(t, m, true); continue }
+    if (!coveredFrom || t.date >= coveredFrom) remove.push(t.id);
+  }
+  return { update, remove, rows: left };
 }
 export function applyRules(S, p) { for (const r of S.payeeRules || []) if (r.match && p.toLowerCase().includes(r.match.toLowerCase())) return r.to; return p }
 export function payeeMemory(S) {
