@@ -357,9 +357,10 @@ export function planImport(S, accountId, rows) {
   const mine = S.txns.filter(t => t.accountId === accountId);
   const ids = new Set(mine.flatMap(t => [t.importId, t.importAlt]).filter(Boolean));
   const free = mine.filter(t => !t.importId);
-  // the same transaction can arrive from a bank file and from SimpleFIN; match them across sources (same amount, within 3 days)
-  const src = id => /^f:sf:/.test(id || '') ? 'sf' : 'file';
-  const other = mine.filter(t => t.importId && !t.importAlt);
+  // the same transaction can arrive from a bank file, SimpleFIN and Plaid; match them across sources (same amount, within 3 days)
+  const src = id => /^f:sf:/.test(id || '') ? 'sf' : /^f:pl:/.test(id || '') ? 'pl' : 'file';
+  const srcs = t => [t.importId, t.importAlt].filter(Boolean).map(src);
+  const other = mine.filter(t => t.importId);
   const seen = {}; const add = [], match = []; let dupes = 0;
   const memory = payeeMemory(S);
   for (const r of rows) {
@@ -368,7 +369,7 @@ export function planImport(S, accountId, rows) {
     if (ids.has(importId)) { dupes++; continue }
     const i = free.findIndex(t => t.amount === r.amount && Math.abs(daysBetween(t.date, r.date)) <= 10);
     if (i >= 0) { match.push({ id: free[i].id, importId, pending: !!r.pending }); free.splice(i, 1); continue }
-    let j = -1, best = 99; other.forEach((t, k) => { const dd = Math.abs(daysBetween(t.date, r.date)); if (t.amount === r.amount && src(t.importId) !== src(importId) && dd <= 3 && dd < best) { j = k; best = dd } });
+    let j = -1, best = 99; other.forEach((t, k) => { const dd = Math.abs(daysBetween(t.date, r.date)); if (t.amount === r.amount && !srcs(t).includes(src(importId)) && dd <= 3 && dd < best) { j = k; best = dd } });
     if (j >= 0) { match.push({ id: other[j].id, importId, alt: true, pending: !!r.pending }); other.splice(j, 1); continue }
     const payee = applyRules(S, cleanPayee(r.payee));
     const mem = memory[payee.toLowerCase()];
@@ -403,6 +404,30 @@ export function planPending(S, accountId, rows, coveredFrom) {
     if (!coveredFrom || t.date >= coveredFrom) remove.push(t.id);
   }
   return { update, remove, rows: left };
+}
+// Plaid sends changes only (added / modified / removed). Posted charges name the pending one they replace.
+// - a posted charge that replaces a pending one here: becomes it, keeping your category and notes
+// - modified: amount and date follow the bank (not for reconciled or split ones)
+// - removed: a pending charge the bank dropped is deleted (posted ones are left alone)
+// Returns { update: [{id, set}], remove: [ids], rows: added rows still to import }
+export function planPlaid(S, accountId, added, modified, removedIds) {
+  const mine = S.txns.filter(t => t.accountId === accountId), update = [], remove = [], rows = [];
+  const byId = id => mine.find(t => t.importId === 'f:' + id || t.importAlt === 'f:' + id);
+  const done = new Set();
+  for (const r of added) {
+    const t = r.replaces ? mine.find(x => x.importId === 'f:' + r.replaces && x.sfPending && !done.has(x.id)) : null;
+    if (!t) { rows.push(r); continue }
+    const set = { date: r.date, cleared: t.cleared === 'r' ? 'r' : 'c', sfPending: false, importId: 'f:' + r.fitid, importAlt: t.importId };
+    if (!t.splits) set.amount = r.amount;
+    update.push({ id: t.id, set }); done.add(t.id);
+  }
+  for (const r of modified) {
+    const t = byId(r.fitid); if (!t || done.has(t.id) || t.cleared === 'r') continue;
+    const set = {}; if (!t.splits && t.amount !== r.amount) set.amount = r.amount; if (t.date !== r.date) set.date = r.date;
+    if (Object.keys(set).length) update.push({ id: t.id, set });
+  }
+  for (const id of removedIds) { const t = byId('pl:' + id); if (t && t.sfPending && !done.has(t.id)) remove.push(t.id) }
+  return { update, remove, rows };
 }
 export function applyRules(S, p) { for (const r of S.payeeRules || []) if (r.match && p.toLowerCase().includes(r.match.toLowerCase())) return r.to; return p }
 export function payeeMemory(S) {
