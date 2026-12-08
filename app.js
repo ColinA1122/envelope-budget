@@ -552,8 +552,12 @@ function rNetWorth(months) {
   g += `<line class="base" x1="${pl}" x2="${W}" y1="${y(0)}" y2="${y(0)}"/><polyline points="${pts}" fill="none" stroke="var(--ink)" stroke-width="2"/>` + ser.map((s, i) => `<circle cx="${pl + (W - pl) / n * (i + .5)}" cy="${y(s.net)}" r="4" fill="var(--ink)" stroke="var(--panel)" stroke-width="2"/>`).join('');
   const last = ser[ser.length - 1], firstS = ser[0];
   return `<div class="panel"><div class="btns" style="justify-content:space-between;align-items:flex-end"><div><span class="muted">Net worth</span><div class="hero num">${fmt(last.net)}</div><span class="muted">${last.net - firstS.net >= 0 ? 'Up' : 'Down'} ${fmt(Math.abs(last.net - firstS.net))} since ${monthName(firstS.m, 1)}</span></div><div class="legend"><span><i style="background:var(--s1)"></i>Assets</span><span><i style="background:var(--s8)"></i>Debts</span><span><i style="background:var(--ink);height:3px"></i>Net worth</span></div></div><svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Net worth by month">${g}</svg>
-  <div class="ivx"><table><tr><th>Month</th><th>Assets</th><th>Debts</th><th>Net worth</th></tr>${ser.slice().reverse().map(s => `<tr><td>${monthName(s.m)}</td><td>${fmt(s.assets)}</td><td>${fmt(s.debts)}</td><td>${fmt(s.net)}</td></tr>`).join('')}</table></div></div>`;
+  <div class="ivx nwt"><table><tr><th>Month</th><th>Assets</th><th>Debts</th><th>Net worth</th></tr>${ser.slice().reverse().map(s => phoneNW() ? `<tr><td>${monthName(s.m, 1).replace(' 20', " '")}</td><td>${fmt0(s.assets)}</td><td>${fmt0(s.debts)}</td><td><b>${fmt0(s.net)}</b></td></tr>` : `<tr><td>${monthName(s.m)}</td><td>${fmt(s.assets)}</td><td>${fmt(s.debts)}</td><td>${fmt(s.net)}</td></tr>`).join('')}</table></div></div>`;
 }
+// Net worth table on phones: short months and whole dollars so all four columns fit
+const phoneNW = () => matchMedia('(max-width:760px)').matches;
+const fmt0 = c => fmt(Math.round((c || 0) / 100) * 100).replace(/\.00$/, '');
+document.head.insertAdjacentHTML('beforeend', `<style>@media(max-width:760px){.ivx.nwt table{table-layout:auto}.ivx.nwt th:first-child,.ivx.nwt td:first-child{width:auto}.ivx.nwt th,.ivx.nwt td{padding:6px 4px;font-size:13px;white-space:nowrap}}</style>`);
 function rIvx(months) {
   const inc = {}, exp = {}; const accs = new Map(S.accounts.map(a => [a.id, a]));
   for (const t of S.txns) { const a = accs.get(t.accountId); if (!a || !onBudget(a)) continue; const m = ymOf(t.date); if (!months.includes(m)) continue; if (t.transferAcct && onBudget(accs.get(t.transferAcct))) continue; for (const l of lines(t)) { if (l.catId === 'rta') { if (t.payee === 'Starting balance') continue; ((inc[t.payee || 'Unknown'] ||= {})[m] = ((inc[t.payee || 'Unknown'] || {})[m] || 0) + l.amount) } else if (l.catId && !isCC(l.catId)) ((exp[l.catId] ||= {})[m] = ((exp[l.catId] || {})[m] || 0) + l.amount) } }
@@ -1089,7 +1093,7 @@ document.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'n' && ui.route === 'acct') { e.preventDefault(); A.addTx() }
   if (e.key === '[' && ui.route === 'plan') A.prevM(); if (e.key === ']' && ui.route === 'plan') A.nextM();
 });
-matchMedia('(max-width:760px)').addEventListener?.('change', () => { if (ui.route === 'reflect' && ui.reflect === 'ivx') render() });
+matchMedia('(max-width:760px)').addEventListener?.('change', () => { if (ui.route === 'reflect' && (ui.reflect === 'ivx' || ui.reflect === 'networth')) render() });
 // chart tooltips
 document.addEventListener('mousemove', e => { const el = e.target.closest?.('[data-tip]'), tip = $('#tip'); if (!el) { tip.style.display = 'none'; return } tip.textContent = el.dataset.tip; tip.style.display = 'block'; const x = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14); tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px' });
 
