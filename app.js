@@ -329,7 +329,7 @@ function vAccount() {
     const cat = t.transferAcct && !t.catId ? '' : t.catId === 'split' ? 'Split (' + (t.splits || []).length + ')' : catName(t.catId);
     h += `<tr class="tx ${ui.txSel.has(t.id) ? 'sel' : ''} ${t.approved === false ? 'unap' : ''}" data-tx="${t.id}"><td class="ck"><input type="checkbox" data-a="txSel" data-id="${t.id}" ${ui.txSel.has(t.id) ? 'checked' : ''} aria-label="Select"></td>
     <td class="hide-s"><button class="flagb" data-a="flagCycle" data-id="${t.id}" aria-label="Flag"><i class="flag ${t.flag || ''}"></i></button></td>${all ? `<td class="hide-s">${esc(acct(t.accountId)?.name)}</td>` : ''}
-    <td class="dt num">${fmtDate(t.date)}</td><td class="pay">${esc(t.payee)}</td><td class="catc">${needsCat(t) ? '<span class="needcat">Needs a category</span>' : esc(cat)}${t.approved === false && t.review ? ' ' + reviewPills(t) : ''}</td><td class="memo hide-s">${esc(t.memo)}</td>
+    <td class="dt num">${fmtDate(t.date)}</td><td class="pay">${esc(t.payee)}${t.sfPending ? ' <span class="rvw w" title="Your bank still shows this as pending">Pending</span>' : ''}</td><td class="catc">${needsCat(t) ? '<span class="needcat">Needs a category</span>' : esc(cat)}${t.approved === false && t.review ? ' ' + reviewPills(t) : ''}</td><td class="memo hide-s">${esc(t.memo)}</td>
     <td class="r hide-s">${t.amount < 0 ? fmt(-t.amount) : ''}</td><td class="r hide-s">${t.amount > 0 ? fmt(t.amount) : ''}</td>${all ? '' : `<td class="r hide-s ${run[t.id] < 0 ? 'neg' : ''}">${fmt(run[t.id])}</td>`}
     <td class="amt num">${fmt(t.amount)}</td><td class="clrc">${t.approved === false ? `<button class="chip" data-a="approve" data-id="${t.id}">${t.review ? 'Accept' : 'Approve'}</button> ` : ''}<button class="clr ${t.cleared === 'c' ? 'c' : t.cleared === 'r' ? 'r' : ''}" data-a="clr" data-id="${t.id}" title="${t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared'}">${t.cleared === 'r' ? '🔒' : 'C'}</button></td></tr>`;
   }
@@ -375,7 +375,7 @@ function recheck(onlyIds) {
 const REASON = { nocat: 'b', new: 'w', changed: 'w', unusual: 'w', dupe: 'b' };
 document.head.insertAdjacentHTML('beforeend', `<style>.fillb{font-size:11.5px;font-weight:600;padding:1px 8px;min-height:0;line-height:18px;border-radius:999px;margin:3px 0 0 6px;background:rgba(210,174,92,.18);border:1px solid rgba(210,174,92,.55);color:inherit;vertical-align:middle;white-space:nowrap}.gl+.fillb{margin-left:0}.cn+.fillb,.bar+.fillb{margin-left:0}.gh .fillb{margin:0 0 0 auto}.fillb:hover{background:rgba(210,174,92,.32)}.rtab{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.rta .fillall{font-weight:600}.rta .fillall b{display:inline;font-size:inherit}@media(max-width:760px){.rta{flex-wrap:wrap}.rtab{flex:1 1 100%;justify-content:stretch}.rtab button{flex:1 1 auto}.fillall .lg{display:none}.gh .fillb{display:none}}</style>`);
 document.head.insertAdjacentHTML('beforeend', `<style>.rvw{display:inline-block;font-size:11px;font-weight:600;line-height:16px;border-radius:5px;padding:0 5px;margin:1px 0 1px 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rvw.w{background:rgba(217,138,0,.16);color:#8a5600}.rvw.b{background:rgba(221,51,51,.14);color:#a32020}:root[data-theme=dark] .rvw.w{color:#f0b54a}:root[data-theme=dark] .rvw.b{color:#ff8a80}a.review .badge{margin-left:auto}.splits[hidden]{display:none}.rtabs{overflow-x:auto;scrollbar-width:none}.rtabs a{flex:none;white-space:nowrap}.hbar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 0;font-size:13px}.hbar .hl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .ht{height:12px;display:block}.hbar .ht i{display:block;height:100%;border-radius:0 4px 4px 0;min-width:2px}.hbar b{font-weight:600;min-width:5.5em;text-align:right}.sbody details.panel{display:block}details.sec-d>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;user-select:none}details.sec-d>summary::-webkit-details-marker{display:none}details.sec-d>summary::before{content:'▸';color:var(--dim);width:12px}details.sec-d[open]>summary::before{content:'▾'}details.sec-d>summary+*{margin-top:12px}details.sec-d>*+*{margin-top:12px}</style>`);
-document.head.insertAdjacentHTML('beforeend', `<style>.bill{display:grid;grid-template-columns:minmax(0,1fr) auto auto 30px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line2)}.bill:last-child{border-bottom:0}.bill .bname{overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;text-align:left;min-width:0;padding:0;background:none;border:0;color:inherit;cursor:pointer}.bill .bname span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bill .bname b{font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bill .bname span,.bill .bamt span,.bill .bdue span{font-size:12px}.bill .bamt,.bill .bdue{display:flex;flex-direction:column;align-items:flex-end;white-space:nowrap}.bill .bdue{min-width:7.5em}.bill .soon{color:#a87a12;font-weight:600;font-size:12px}.bill.dim{opacity:.6}.bill .bx{min-height:0;padding:2px 6px;font-size:13px}@media(max-width:760px){.bill{grid-template-columns:minmax(0,1fr) auto 26px}.bill .bdue{grid-column:1/3;grid-row:2;flex-direction:row;gap:8px;align-items:center;margin-top:-6px;min-width:0}.bill .bx{grid-column:3;grid-row:1}}</style>`);
+document.head.insertAdjacentHTML('beforeend', `<style>.bill{display:grid;grid-template-columns:minmax(0,1fr) auto auto 30px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line2)}.bill:last-child{border-bottom:0}.bill .bname{overflow:hidden;display:flex;flex-direction:column;align-items:flex-start;text-align:left;min-width:0;padding:0;background:none;border:0;color:inherit;cursor:pointer}.bill .bname span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bill .bname b{font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bill .bname span,.bill .bamt span,.bill .bdue span{font-size:12px}.bill .bamt,.bill .bdue{display:flex;flex-direction:column;align-items:flex-end;white-space:nowrap}.bill .bdue{min-width:7.5em}.bill .soon{color:#a87a12;font-weight:600;font-size:12px}.bill.dim{opacity:.6}.bill .bx{min-height:0;padding:2px 6px;font-size:13px}.ivx .ivn{display:block;max-width:240px;overflow:hidden;text-overflow:ellipsis}.ivpick{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:14px}.ivpick select{width:auto;flex:1}@media(max-width:760px){.ivx{padding:8px 12px}.ivx table{table-layout:fixed;width:100%}.ivx th:first-child,.ivx td:first-child{width:60%}.ivx .ivn{max-width:100%}.ivx th,.ivx td{padding:6px 6px}}@media(max-width:760px){.bill{grid-template-columns:minmax(0,1fr) auto 26px}.bill .bdue{grid-column:1/3;grid-row:2;flex-direction:row;gap:8px;align-items:center;margin-top:-6px;min-width:0}.bill .bx{grid-column:3;grid-row:1}}</style>`);
 const reviewPills = t => (t.review || []).filter(r => !(r.msg === 'No category found' && needsCat(t))).map(r => `<span class="rvw ${REASON[r.k] || 'w'}" title="${esc(r.msg)}">${esc(r.msg)}</span>`).join('');
 // after you pick a category for one transaction, give it to other uncategorized ones from the same payee
 function spreadCat(src) {
@@ -554,9 +554,14 @@ function rNetWorth(months) {
 function rIvx(months) {
   const inc = {}, exp = {}; const accs = new Map(S.accounts.map(a => [a.id, a]));
   for (const t of S.txns) { const a = accs.get(t.accountId); if (!a || !onBudget(a)) continue; const m = ymOf(t.date); if (!months.includes(m)) continue; if (t.transferAcct && onBudget(accs.get(t.transferAcct))) continue; for (const l of lines(t)) { if (l.catId === 'rta') { if (t.payee === 'Starting balance') continue; ((inc[t.payee || 'Unknown'] ||= {})[m] = ((inc[t.payee || 'Unknown'] || {})[m] || 0) + l.amount) } else if (l.catId && !isCC(l.catId)) ((exp[l.catId] ||= {})[m] = ((exp[l.catId] || {})[m] || 0) + l.amount) } }
-  const row = (name, o, cls) => { const vals = months.map(m => o[m] || 0), tot = vals.reduce((s, v) => s + v, 0); return `<tr class="${cls || ''}"><td>${esc(name)}</td>${vals.map(v => `<td>${v ? fmt(v) : '—'}</td>`).join('')}<td>${fmt(Math.round(tot / months.length))}</td><td><b>${fmt(tot)}</b></td></tr>` };
+  // phones: one column of numbers at a time (pick Total, Average or a month) so amounts fit on screen
+  const phone = matchMedia('(max-width:760px)').matches, col = phone && (ui.ivxCol === 'avg' || months.includes(ui.ivxCol)) ? ui.ivxCol : 'tot';
+  const nm = (name, cls) => `<td title="${esc(name)}"><span class="ivn">${esc(name)}</span></td>`;
+  const row = (name, o, cls) => { const vals = months.map(m => o[m] || 0), tot = vals.reduce((s, v) => s + v, 0), avg = Math.round(tot / months.length); if (phone) { const v = col === 'tot' ? tot : col === 'avg' ? avg : (o[col] || 0); return `<tr class="${cls || ''}">${nm(name)}<td>${col === 'tot' ? `<b>${fmt(v)}</b>` : v ? fmt(v) : '—'}</td></tr>` } return `<tr class="${cls || ''}">${nm(name)}${vals.map(v => `<td>${v ? fmt(v) : '—'}</td>`).join('')}<td>${fmt(avg)}</td><td><b>${fmt(tot)}</b></td></tr>` };
   const sum = objs => { const r = {}; for (const o of objs) for (const m in o) r[m] = (r[m] || 0) + o[m]; return r };
-  const incT = sum(Object.values(inc)); let h = `<div class="panel ivx"><table><tr><th></th>${months.map(m => `<th>${monthName(m, 1)}</th>`).join('')}<th>Average</th><th>Total</th></tr>`;
+  const colName = col === 'tot' ? 'Total' : col === 'avg' ? 'Avg / month' : monthName(col, 1);
+  const picker = phone ? `<label class="ivpick">Show<select data-c="ivxCol"><option value="tot" ${col === 'tot' ? 'selected' : ''}>Total for the period</option><option value="avg" ${col === 'avg' ? 'selected' : ''}>Average per month</option>${months.slice().reverse().map(m => `<option value="${m}" ${col === m ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></label>` : '';
+  const incT = sum(Object.values(inc)); let h = `${picker}<div class="panel ivx"><table><tr><th></th>${phone ? `<th>${colName}</th>` : months.map(m => `<th>${monthName(m, 1)}</th>`).join('') + '<th>Average</th><th>Total</th>'}</tr>`;
   h += row('Income', incT, 'h') + Object.entries(inc).sort((a, b) => a[0].localeCompare(b[0])).map(([p, o]) => row(p, o)).join('');
   const expAll = [];
   for (const g of S.groups) { const cs = g.cats.filter(c => exp[c.id]); if (!cs.length) continue; const gt = sum(cs.map(c => exp[c.id])); expAll.push(gt); h += row(g.name, gt, 'h') + cs.map(c => row(c.name, exp[c.id])).join('') }
@@ -599,7 +604,7 @@ function sfinPanel() {
     <div class="row2"><input id="sfToken" placeholder="Paste your SimpleFIN setup token" autocomplete="off" spellcheck="false"></div><div class="btns" style="justify-content:flex-start"><button class="pri" data-a="sfConnect">Connect</button></div>`;
   const open = S.accounts.filter(a => !a.closed), links = sfLinks();
   const rows = (sf.accts || []).map(a => { const k = SF.keyOf(a), cur = links[k] || ''; return `<div class="li" style="flex-wrap:wrap;gap:8px"><span><b>${esc(a.org ? a.org + ' · ' : '')}${esc(a.name)}</b> <span class="muted">· bank balance ${fmt(a.balance)} on ${fmtDate(a.date)}${sf.last?.[k] ? ` · synced through ${fmtDate(sf.last[k])}` : ''}</span></span><select data-sflink="${esc(k)}" style="max-width:240px"><option value="">Don't import</option>${open.map(x => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>Into: ${esc(x.name)}</option>`).join('')}<option value="_new">+ Create a new account for it</option></select></div>` }).join('');
-  return `<span class="muted">Connected${sf.at ? ` · last checked ${new Date(sf.at).toLocaleString()}` : ''}. Pick which of your accounts each bank account fills. Only transactions after an account's starting balance come in, and anything you already imported from a file is recognized, so nothing is counted twice. Pending transactions wait until they post.</span>
+  return `<span class="muted">Connected${sf.at ? ` · last checked ${new Date(sf.at).toLocaleString()}` : ''}. Pick which of your accounts each bank account fills. Only transactions after an account's starting balance come in, and anything you already imported from a file is recognized, so nothing is counted twice. Pending charges come in right away as uncleared and turn into the posted version when the bank posts them.</span>
     <div class="list">${rows || '<span class="muted">No bank accounts found yet. Click Refresh list.</span>'}</div>
     <div class="btns" style="justify-content:flex-start"><button class="pri" data-a="sfSync" ${Object.values(links).some(Boolean) ? '' : 'disabled'}>Sync now</button><button data-a="sfRefresh">Refresh list</button><button class="ghost danger" data-a="sfDisconnect">Disconnect</button></div>
     <span class="muted" style="font-size:12px">SimpleFIN asks apps to check at most about 24 times a day.</span>`;
@@ -649,7 +654,7 @@ async function sfSync() {
     for (const [k, id] of links) {
       const a = byKey.get(k), name = acct(id).name;
       if (!a) { lines.push(`<b>${esc(name)}</b>: not in SimpleFIN's reply this time`); continue }
-      const r = importRows(SF.toRows(a), id, fromFor(id));
+      const r = importRows(SF.toRows(a), id, fromFor(id), start);
       last[k] = today();
       const bank = SF.balanceOf(a), mine = E.balances(S)[id].cleared, diff = bank - mine;
       lines.push(`<b>${esc(name)}</b>: ${r.added || r.matched ? esc(r.msg) : 'nothing new'}<br><span class="${diff ? 'neg' : 'muted'}">${diff ? `Bank says ${fmt(bank)}, the app's cleared balance is ${fmt(mine)} (off by ${fmt(diff)})` : `Balance matches the bank: ${fmt(bank)} ✓`}</span>`);
@@ -714,13 +719,27 @@ function reconcile() {
   });
 }
 // shared by file import and SimpleFIN: date filter, dedupe, rules, transfers, automatic review. One undo step.
-function importRows(all, acc, from) {
+function importRows(all, acc, from, coveredFrom) {
+  // pending bank charges already here: follow the bank (posted, changed or dropped) before importing the rest
+  let pc = { posted: 0, dropped: 0 };
+  if (coveredFrom !== undefined) {
+    const pp = E.planPending(S, acc, from ? all.filter(r => r.date >= from) : all, coveredFrom);
+    if (pp.update.length || pp.remove.length) commit(() => { for (const u of pp.update) { const t = S.txns.find(x => x.id === u.id); if (!t) continue; for (const k in u.set) { if (k === 'sfPending' && !u.set[k]) delete t.sfPending; else t[k] = u.set[k] } } const gone = new Set(pp.remove); S.txns = S.txns.filter(t => !gone.has(t.id)) });
+    pc = { posted: pp.update.filter(u => u.set.sfPending === false).length, dropped: pp.remove.length };
+    all = pp.rows;
+  }
+  const pmsg = [pc.posted ? `${pc.posted} pending posted` : '', pc.dropped ? `${pc.dropped} pending dropped by the bank` : ''].filter(Boolean).join(', ');
+  const r = importRows0(all, acc, from);
+  if (pmsg) { r.msg = (r.added || r.matched ? r.msg + '. ' : '') + pmsg[0].toUpperCase() + pmsg.slice(1); r.matched += pc.posted + pc.dropped }
+  return r;
+}
+function importRows0(all, acc, from) {
   const rows = from ? all.filter(r => r.date >= from) : all; const early = all.length - rows.length;
   if (!rows.length) return { added: 0, matched: 0, flagged: 0, msg: early ? `All ${early} transactions are before ${fmtDate(from)}` : 'No transactions found' };
   const p = E.planImport(S, acc, rows);
   if (!p.add.length && !p.match.length) return { added: 0, matched: 0, flagged: 0, dupes: p.dupes, msg: p.dupes ? 'Everything there was already imported' : 'No transactions found' };
   autoFill(p.add, rows); let rv = { ok: 0, flagged: 0 };
-  commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); if (t.importId && t.importId !== mm.importId) t.importAlt = t.importId; t.importId = mm.importId; if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add); linkTransfers(p.add); rv = reviewImport(S, p.add, { autoApprove: autoApprove() }) });
+  commit(() => { for (const mm of p.match) { const t = S.txns.find(x => x.id === mm.id); if (t.importId && t.importId !== mm.importId) t.importAlt = t.importId; t.importId = mm.importId; if (mm.pending) { t.sfPending = true; if (t.cleared !== 'r') t.cleared = 'u' } else if (t.cleared !== 'r') t.cleared = 'c' } S.txns.push(...p.add); linkTransfers(p.add); rv = reviewImport(S, p.add, { autoApprove: autoApprove() }) });
   return { added: p.add.length, matched: p.match.length, flagged: rv.flagged, dupes: p.dupes, msg: `Imported ${p.add.length}: ${rv.ok} ${autoApprove() ? 'approved automatically' : 'categorized'}, ${rv.flagged} need${rv.flagged === 1 ? 's' : ''} your review${p.match.length ? `. Matched ${p.match.length}` : ''}${p.dupes ? `. Skipped ${p.dupes} already imported` : ''}${early ? `. Left out ${early} from before ${fmtDate(from)}` : ''}` };
 }
 // a starting balance already counts everything before it: by default, import only what came after
@@ -904,6 +923,7 @@ document.addEventListener('change', e => {
   if (c === 'range') { ui.range = t.value; render() }
   else if (c === 'rrange') { ui.rrange = t.value; render() }
   else if (c === 'rCat') { ui.rCat = t.value; render() }
+  else if (c === 'ivxCol') { ui.ivxCol = t.value; render() }
   else if (c === 'theme') { lsSet('eb-theme', t.value); try { localStorage.setItem('eb-theme', t.value) } catch (e) { } document.documentElement.dataset.theme = t.value === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t.value }
   else if (c === 'bars') commit(() => S.settings.bars = t.checked);
   else if (c === 'autoApprove') commit(() => S.settings.autoApprove = t.checked);
@@ -939,6 +959,7 @@ document.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'n' && ui.route === 'acct') { e.preventDefault(); A.addTx() }
   if (e.key === '[' && ui.route === 'plan') A.prevM(); if (e.key === ']' && ui.route === 'plan') A.nextM();
 });
+matchMedia('(max-width:760px)').addEventListener?.('change', () => { if (ui.route === 'reflect' && ui.reflect === 'ivx') render() });
 // chart tooltips
 document.addEventListener('mousemove', e => { const el = e.target.closest?.('[data-tip]'), tip = $('#tip'); if (!el) { tip.style.display = 'none'; return } tip.textContent = el.dataset.tip; tip.style.display = 'block'; const x = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14); tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px' });
 
