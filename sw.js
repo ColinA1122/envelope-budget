@@ -1,5 +1,5 @@
 // Envelope Budget service worker: lets the app open offline and install as an app.
-const V = 'envelope-v9';
+const V = 'envelope-v10';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './engine.js', './categorize.js', './simplefin.js', './recurring.js', './plaid.js', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -25,4 +25,18 @@ self.addEventListener('fetch', e => {
     // Firebase SDK and fonts: versioned, so cached copy first.
     e.respondWith(caches.match(e.request).then(r => r || fetch(e.request).then(res => put(e.request, res))));
   }
+});
+
+// phone notifications sent by the Plaid helper (new transactions)
+self.addEventListener('push', e => {
+  let d = {}; try { d = e.data.json() } catch (x) { d = { body: e.data ? e.data.text() : '' } }
+  e.waitUntil(self.registration.showNotification(d.title || 'OTTO', { body: d.body || '', tag: d.tag, renotify: !!d.tag, icon: './icon-192.png', badge: './icon-192.png', data: { url: d.url || './' } }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    for (const c of list) if (c.url.startsWith(self.registration.scope) && 'focus' in c) return c.focus();
+    return self.clients.openWindow(url);
+  }));
 });
