@@ -29,7 +29,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } cat
 
 // ---------- state ----------
 let S = null, ver = 0, Lc = null, Lver = -1, Lup = '';
-const ui = { route: 'plan', acct: 'all', month: curM(), sel: new Set(), focus: null, view: 'all', edit: null, editSched: null, q: '', quick: 'all', range: 'all', txSel: new Set(), reflect: 'months', rrange: 'last6', limit: 200, collapsed: new Set(lsGet('eb-collapsed', [])), secClosed: new Set(lsGet('eb-sec', ['closed'])), tEdit: null, rOpen: null, rCat: 'all', catEdit: false, open: new Set(lsGet('eb-open', [])) };
+const ui = { route: 'plan', acct: 'all', month: curM(), sel: new Set(), focus: null, view: 'all', edit: null, editSched: null, q: '', quick: 'all', range: 'all', txSel: new Set(), reflect: 'home', rrange: 'last6', limit: 200, collapsed: new Set(lsGet('eb-collapsed', [])), secClosed: new Set(lsGet('eb-sec', ['closed'])), tEdit: null, rOpen: null, rCat: 'all', catEdit: false, open: new Set(lsGet('eb-open', [])) };
 const undo = [], redo = [];
 let user = null, metaRef = null, txCol = null, unsubs = [], gotMeta = false, gotTx = false, pending = 0, renderLater = false, lastSig = '';
 
@@ -88,7 +88,7 @@ function readRoute() {
   const h = location.hash.slice(1) || 'plan'; const [r, x] = h.split('/');
   ui.route = ['plan', 'acct', 'accounts', 'reflect', 'settings'].includes(r) ? r : 'plan';
   if (r === 'acct') { if (ui.acct !== (x || 'all')) { ui.txSel.clear(); ui.edit = null; ui.limit = 200 } ui.acct = x || 'all' }
-  if (r === 'reflect' && x) ui.reflect = x;
+  if (r === 'reflect') ui.reflect = x || 'home';
 }
 addEventListener('hashchange', () => { readRoute(); closeSheet(); render(); $('#main').scrollTop = 0 });
 const go = h => { if (location.hash !== '#' + h) location.hash = h; else { readRoute(); render() } };
@@ -110,7 +110,7 @@ function render() {
   main.scrollTop = st;
   if (ui.route === 'plan') renderInsp(); else $('#insp').innerHTML = '';
   $$('#bnav a').forEach(a => a.classList.toggle('on', a.dataset.nav === ui.route || (a.dataset.nav === 'accounts' && ui.route === 'acct')));
-  $('#mtitle').textContent = ui.route === 'plan' ? 'Plan' : ui.route === 'acct' ? (ui.acct === 'all' ? 'All Accounts' : acct(ui.acct)?.name || 'Account') : ui.route === 'accounts' ? 'Accounts' : ui.route === 'reflect' ? 'Reflect' : 'Settings';
+  $('#mtitle').textContent = ui.route === 'plan' ? 'Plan' : ui.route === 'acct' ? (ui.acct === 'all' ? 'All Accounts' : acct(ui.acct)?.name || 'Account') : ui.route === 'accounts' ? 'Accounts' : ui.route === 'reflect' ? (ui.reflect === 'home' ? 'Reflect' : rTitle(ui.reflect)) : 'Settings';
   syncLabel();
   if (ui.route === 'acct' && ui.edit) setTimeout(() => { const f = $('#txf'); if (f && !f.contains(document.activeElement)) { f.querySelector('[name=payee]')?.focus() } }, 0);
 }
@@ -445,13 +445,30 @@ function rrange() {
 }
 const monthsIn = (a, b) => { const r = []; for (let m = a; m <= b; m = addM(m, 1)) r.push(m); return r };
 const SER = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
+const RTABS = [['months', 'This vs Last Month', 'pie'], ['breakdown', 'Spending Breakdown', 'donut'], ['trends', 'Spending Trends', 'trend'], ['networth', 'Net Worth', 'wallet'], ['ivx', 'Income v Expense', 'scale'], ['aom', 'Age of Money', 'clock'], ['bills', 'Bills & Subscriptions', 'repeat'], ['loans', 'Loan Payoff', 'target']];
+const rTitle = k => (RTABS.find(t => t[0] === k) || [])[1] || 'Reflect';
+// Reflect home: every report as a row with a live one-line summary, grouped like a phone settings screen
+function rHome() {
+  const cur = curM(), sp = E.spendingBy(S, cur, cur), spent = Object.values(sp).reduce((a, v) => a + Math.max(0, v), 0);
+  const prevSp = Object.values(E.spendingBy(S, addM(cur, -1), addM(cur, -1))).reduce((a, v) => a + Math.max(0, v), 0);
+  const b = E.balances(S), nw = S.accounts.filter(a => !a.closed).reduce((a, x) => a + (b[x.id]?.working || 0), 0);
+  let bills = null; try { bills = findRecurring(S, today(), S.settings.notBills || []) } catch (e) { }
+  const aom = E.ageOfMoney(S, today()), loans = S.settings.loans || [];
+  const row = (k, sub) => { const t = RTABS.find(x => x[0] === k); return `<a class="srow rrow" href="#reflect/${k}"><span class="sic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SIC[t[2]] || ''}</svg></span><span class="stx"><b>${t[1]}</b><small>${sub}</small></span><span class="chev">›</span></a>` };
+  return `<div class="sbody">
+  <a class="rhero" href="#reflect/months"><span class="muted">${monthName(cur)} so far</span><span class="hero num">${fmt(spent)}</span><span class="muted">spent${prevSp ? ` · ${fmt(prevSp)} last month` : ''}</span></a>
+  ${sgrp('Spending', [row('months', `${monthName(cur)} vs ${monthName(addM(cur, -1))}`), row('breakdown', 'Where your money goes'), row('trends', 'Categories over time')])}
+  ${sgrp('Big picture', [row('networth', `${fmt(nw)} today`), row('ivx', 'What came in vs went out'), row('aom', aom == null ? 'How long money sits before you spend it' : `${aom} days`)])}
+  ${sgrp('Plan ahead', [row('bills', bills ? `${bills.items.length} recurring · ${fmt(bills.monthly)}/mo` : 'Your recurring charges'), row('loans', loans.length ? `${loans.length} loan${loans.length > 1 ? 's' : ''} · ${fmt(loans.reduce((a, l) => a + (l.balance || 0), 0))} owed` : 'See when you\'ll be debt-free')])}
+  </div>`;
+}
 function vReflect() {
-  const tabs = [['months', 'This vs Last Month'], ['breakdown', 'Spending Breakdown'], ['trends', 'Spending Trends'], ['networth', 'Net Worth'], ['ivx', 'Income v Expense'], ['bills', 'Bills & Subscriptions'], ['loans', 'Loan Payoff'], ['aom', 'Age of Money']];
-  let h = `<div class="rtabs">${tabs.map(([k, l]) => `<a href="#reflect/${k}" class="${ui.reflect === k ? 'on' : ''}">${l}</a>`).join('')}</div><div class="rbody">`;
+  if (!RTABS.some(t => t[0] === ui.reflect)) return rHome();
+  const ranged = !['months', 'bills', 'loans'].includes(ui.reflect);
+  let h = `<div class="rhead"><a class="rback" href="#reflect">‹ Reflect</a><h2>${rTitle(ui.reflect)}</h2>${ranged ? `<select data-c="rrange" class="rrange">${RR.map(([k, l]) => `<option value="${k}" ${ui.rrange === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}</div><div class="rbody">`;
   if (ui.reflect === 'months') return h + rMonths() + '</div>';
   if (ui.reflect === 'bills') return h + rBills() + '</div>';
   if (ui.reflect === 'loans') return h + rLoans() + '</div>';
-  h += `<div class="toolbar" style="border:0;padding:0;background:none"><select data-c="rrange" style="width:auto">${RR.map(([k, l]) => `<option value="${k}" ${ui.rrange === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
   const [from, to] = rrange(), months = monthsIn(from, to);
   if (ui.reflect === 'breakdown') h += rBreakdown(from, to, months);
   else if (ui.reflect === 'trends') h += rTrends(months);
@@ -632,7 +649,7 @@ function rAom(months) {
 // ---------- settings ----------
 const secD = (k, title, body) => `<details class="panel sec-d" data-sec="${k}" ${ui.open.has(k) ? 'open' : ''}><summary><h3>${title}</h3></summary>${body}</details>`;
 // settings rows: a tappable row with an icon, title and a one-line summary that opens to show its settings
-const SIC = { bank: '<path d="M3 10h18M5 10v8m4-8v8m6-8v8m4-8v8M3 20h18M12 3l9 5H3z"/>', bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8m4 12a2 2 0 0 0 4 0"/>', wand: '<path d="m15 4 1 2 2 1-2 1-1 2-1-2-2-1 2-1zM4 20 14 10"/>', list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', flag: '<path d="M5 21V4h11l-2 4 2 4H5"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>', db: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>', key: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>' };
+const SIC = { pie: '<path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>', donut: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v5m9 4h-5"/>', trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>', wallet: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2M6 6l9-3 2 3"/>', scale: '<path d="M12 3v18M5 21h14M6 7h12M6 7l-3 7a3 3 0 0 0 6 0zm12 0-3 7a3 3 0 0 0 6 0z"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', repeat: '<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"/>', target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>', bank: '<path d="M3 10h18M5 10v8m4-8v8m6-8v8m4-8v8M3 20h18M12 3l9 5H3z"/>', bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8m4 12a2 2 0 0 0 4 0"/>', wand: '<path d="m15 4 1 2 2 1-2 1-1 2-1-2-2-1 2-1zM4 20 14 10"/>', list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', flag: '<path d="M5 21V4h11l-2 4 2 4H5"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>', db: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>', key: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>' };
 const srow = (k, icon, title, sub, body) => `<details class="srow sec-${k}" data-sec="${k}" ${ui.open.has(k) ? 'open' : ''}><summary><span class="sic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SIC[icon] || ''}</svg></span><span class="stx"><b>${title}</b><small>${sub}</small></span><span class="chev">›</span></summary><div class="sin">${body}</div></details>`;
 const sgrp = (name, rows) => `<div class="sgrp"><h4>${name}</h4><div class="scard">${rows.join('')}</div></div>`;
 function vSettings() {
