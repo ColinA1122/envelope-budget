@@ -307,7 +307,7 @@ function vAccount() {
   const cols = 9 + (all ? 1 : 0) + (all ? 0 : 1);
   let h = `<div class="ahead"><div><h1>${all ? 'All Accounts' : esc(a.name)} ${all ? '' : `<button class="ghost" data-a="editAcct" data-id="${a.id}" aria-label="Edit account">✎</button>`}</h1><span class="muted">${all ? `${ids.length} open accounts` : `${normType(a.type)}${onBudget(a) ? '' : ' · tracking'}${a.lastReconciled ? ' · Last reconciled ' + fmtDate(a.lastReconciled) : ''}${a.closed ? ' · closed' : ''}`}</span></div>
   <div class="bals"><div><span>Cleared Balance</span><b class="${cl < 0 ? 'neg' : ''}">${fmt(cl)}</b></div><i>+</i><div><span>Uncleared Balance</span><b class="${un < 0 ? 'neg' : ''}">${fmt(un)}</b></div><i>=</i><div><span>Working Balance</span><b class="${cl + un < 0 ? 'neg' : ''}">${fmt(cl + un)}</b></div>${all ? '' : '<button data-a="reconcile">Reconcile</button>'}</div></div>
-  <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><button data-a="importFile">Import File</button>${(S.sfin?.access && Object.keys(sfLinks()).length) || plLinked().length ? '<button data-a="bankSync">Sync bank</button>' : ''}<input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt,.json" hidden>
+  <div class="toolbar"><button class="pri" data-a="addTx">+ Add Transaction</button><input type="file" id="impInput" accept=".csv,.ofx,.qfx,.qbo,.txt,.json" hidden>
   <span class="sp"></span>${[['all', 'All'], ['uncl', `Uncleared${nUncl ? ' ' + nUncl : ''}`], ['unap', `Needs review${nUnap ? ' ' + nUnap : ''}`], ['uncat', `Needs category${nUncat ? ' ' + nUncat : ''}`], ['flag', 'Flagged']].map(([k, l]) => `<button class="chip ${ui.quick === k ? 'on' : ''}" data-a="quick" data-id="${k}">${l}</button>`).join('')}
   <select data-c="range" style="width:auto;min-height:30px">${[['all', 'All dates'], ['thisMonth', 'This month'], ['last3', 'Last 3 months'], ['thisYear', 'This year'], ['lastYear', 'Last year']].map(([k, l]) => `<option value="${k}" ${ui.range === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
   <input data-q="1" id="search" placeholder="Search…" value="${esc(ui.q)}" style="width:170px;min-height:30px"></div>`;
@@ -335,7 +335,7 @@ function vAccount() {
     <td class="amt num">${fmt(t.amount)}</td><td class="clrc">${t.approved === false ? `<button class="chip" data-a="approve" data-id="${t.id}">${t.review ? 'Accept' : 'Approve'}</button> ` : ''}<button class="clr ${t.cleared === 'c' ? 'c' : t.cleared === 'r' ? 'r' : ''}" data-a="clr" data-id="${t.id}" title="${t.cleared === 'r' ? 'Reconciled' : t.cleared === 'c' ? 'Cleared' : 'Uncleared'}">${t.cleared === 'r' ? '🔒' : 'C'}</button></td></tr>`;
   }
   h += '</tbody></table>';
-  if (!list.length && ui.edit !== 'new') h += `<div class="empty">${base.length ? 'No transactions match.' : 'No transactions yet. Add one, or import a file from your bank (CSV, OFX, QFX or JSON).'}</div>`;
+  if (!list.length && ui.edit !== 'new') h += `<div class="empty">${base.length ? 'No transactions match.' : 'No transactions yet. Add one, or link this account to your bank in Settings → Bank connection (Plaid).'}</div>`;
   if (list.length > ui.limit) h += `<button class="more" data-a="moreTx">Show more (${list.length - ui.limit} more)</button>`;
   return h;
 }
