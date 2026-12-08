@@ -322,3 +322,20 @@ html,body{overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjus
 body{touch-action:pan-x pan-y}
 button,a,.bnav,.side,.mtop,summary,th,.tabs{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 @media(max-width:760px){input,select,textarea{font-size:16px}}
+
+/* settings, laid out like a phone settings screen */
+.sbody{max-width:720px}
+.sprof{display:flex;align-items:center;gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.sprof .av{width:52px;height:52px;border-radius:50%;background:var(--side);color:var(--gold);display:grid;place-items:center;font-size:22px;font-weight:700;flex:none}
+.stx{display:flex;flex-direction:column;min-width:0;flex:1}.stx b{font-weight:600}.stx small{color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sgrp h4{margin:4px 4px 8px;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);font-weight:600}
+.scard{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.srow+.srow{border-top:1px solid var(--line)}
+.srow summary{list-style:none;display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer;min-height:56px}
+.srow summary::-webkit-details-marker{display:none}
+.srow .sic{width:32px;height:32px;border-radius:9px;background:var(--side);color:var(--gold);display:grid;place-items:center;flex:none}.srow .sic svg{width:18px;height:18px}
+.srow .chev{color:var(--dim);font-size:24px;line-height:1;transition:transform .15s}.srow[open] .chev{transform:rotate(90deg)}
+.srow .sin{display:grid;gap:12px;padding:2px 14px 16px 58px}
+.srow .sin>h3{display:none}
+.ssout{width:100%;min-height:50px;border-radius:14px;background:var(--panel);border:1px solid var(--line);color:var(--bad);font-weight:600;font-size:16px}
+@media(max-width:760px){.srow .sin{padding:2px 14px 16px}.sec-keys{display:none}.srow+.sec-keys+*{border-top:0}}
