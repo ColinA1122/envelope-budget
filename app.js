@@ -642,6 +642,7 @@ function vSettings() {
   ${secD('catRules', `Category rules <span class="muted" style="font-weight:400">· ${S.catRules.length}</span>`, `<span class="muted">Checked top to bottom; the first match wins. A rule can send a payment to another account as a transfer (e.g. your card payment).</span><div class="btns" style="justify-content:flex-start"><button data-a="importRules">Import rules file…</button><input type="file" id="rulesInput" accept=".json,application/json" hidden>${S.catRules.length ? '<button class="ghost danger" data-a="clearRules">Remove all rules</button>' : ''}</div><div class="list" style="max-height:340px;overflow:auto">${S.catRules.map((r, i) => { const ac = ruleAccount(S, r); return `<div class="li"><span>${esc(ruleText(r))} → <b>${ac ? 'Transfer to ' + esc(acct(ac).name) : r.catId ? esc(catName(r.catId)) : '<span class="neg">add a ' + esc(r.transferName) + ' account</span>'}</b>${r.transferName && !ac && r.catId ? ` <span class="muted">(transfer once you add a "${esc(r.transferName)}" account)</span>` : ''}</span><button class="ghost danger" data-a="delCatRule" data-id="${i}">Remove</button></div>` }).join('') || '<span class="muted">No rules yet.</span>'}</div><div class="row2"><input id="crMatch" placeholder="Payee contains, e.g. Wawa"><select id="crCat"><option value="">Category…</option><optgroup label="Inflow"><option value="rta">Ready to Assign</option></optgroup>${catOptions('', true)}<optgroup label="Transfer to">${S.accounts.filter(a => !a.closed).map(a => `<option value="acct:${a.id}">${esc(a.name)}</option>`).join('')}</optgroup></select></div><div class="row2"><input id="crMin" inputmode="decimal" placeholder="Only if $ amount is at least (optional)"><input id="crMax" inputmode="decimal" placeholder="…and under (optional)"></div><div class="btns"><button data-a="addCatRule">Add rule</button></div>`)}
   ${secD('renames', `Import rename rules <span class="muted" style="font-weight:400">· ${S.payeeRules.length}</span>`, `<span class="muted">When an imported payee contains the text on the left, rename it.</span><div class="list">${S.payeeRules.map((r, i) => `<div class="li"><span>"${esc(r.match)}" → <b>${esc(r.to)}</b></span><button class="ghost danger" data-a="delRule" data-id="${i}">Remove</button></div>`).join('')}</div><div class="row2"><input id="ruleMatch" placeholder="Contains, e.g. AMZN MKTP"><input id="ruleTo" placeholder="Rename to, e.g. Amazon"></div><div class="btns"><button data-a="addRule">Add rule</button></div>`)}
   ${secD('plaid', `Bank connection (Plaid) <span class="muted" style="font-weight:400">· ${S.plaid?.items?.length ? 'connected' : 'optional'}</span>`, plaidPanel())}
+  ${secD('push', `Phone notifications <span class="muted" style="font-weight:400">· ${pushIsOn() ? 'on for this device' : 'off'}</span>`, pushPanel())}
   ${secD('sfin', `Bank connection (SimpleFIN) <span class="muted" style="font-weight:400">· ${S.sfin?.access ? 'connected' : 'optional'}</span>`, sfinPanel())}
   <section class="panel"><h3>Backup &amp; data</h3><span class="muted">Your budget syncs live to your private database. Keep a backup copy too.</span><div class="btns" style="justify-content:flex-start"><button class="pri" data-a="exportJson">Download backup (.json)</button><button data-a="exportCsv">Export transactions (.csv)</button><button data-a="importJson">Restore from backup…</button><input type="file" id="jsonInput" accept=".json,application/json" hidden></div>
   <div class="btns" style="justify-content:flex-start"><button class="danger" data-a="fresh">Fresh start (keep categories)</button><button data-a="loadSample">Load sample data</button></div></section>
@@ -801,10 +802,51 @@ async function plSync(auto) {
     }
     if (auto === true) while (busy()) await sleep(1000);
     commit(() => { for (const it of S.plaid.items) { if (cursors[it.id] != null) it.cursor = cursors[it.id]; if (balances[it.id]) it.accts = balances[it.id] } S.plaid.at = Date.now() });
+    pushRefresh();
     if (auto === true) { const bad = out.filter(l => l.includes('class="neg"')).length; if (fresh) toast(`Bank synced · ${fresh} new or updated`); else if (bad) toast('Bank sync needs attention (Settings → Bank connection)'); return }
     modal(`<h3>Bank sync</h3>${out.map(l => `<p style="margin:0 0 10px">${l}</p>`).join('') || '<p class="muted">Nothing linked yet.</p>'}<div class="btns">${S.txns.some(t => t.approved === false) ? '<button data-a="gotoReview">Review transactions</button>' : ''}<button class="pri" data-a="closeModal">Done</button></div>`);
   } catch (e) { if (auto !== true || !/sign in to OTTO/i.test(e.message || '')) toast(e.message || 'Sync failed') }
   finally { plBusy = false; syncLabel() }
+}
+// ---------- phone notifications (Web Push, sent by the Plaid helper when it sees a new transaction) ----------
+const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const pushIsOn = () => pushOK() && Notification.permission === 'granted' && !!lsGet('otto-push', null)?.endpoint;
+const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), c => c.charCodeAt(0));
+// the banks to watch: only accounts you budget with (not tracking accounts), named as they are in OTTO
+function pushItems() {
+  return (S.plaid?.items || []).map(it => ({ id: it.id, tok: it.tok, org: it.org, accts: Object.fromEntries((it.accts || []).map(a => [a.id, plLinks()[PL.keyOf(it.id, a.id)]]).filter(([, id]) => id && acct(id) && !acct(id).closed && onBudget(acct(id))).map(([pid, id]) => [pid, acct(id).name])) })).filter(it => Object.keys(it.accts).length);
+}
+function pushPanel() {
+  if (!S.plaid?.url || !S.plaid?.items?.length) return '<span class="muted">Connect your bank through Plaid first (above).</span>';
+  if (!pushOK()) return isIOS() ? '<span class="muted">On iPhone, notifications only work from the home-screen app: in Safari tap Share → Add to Home Screen, open OTTO from there, then come back here.</span>' : '<span class="muted">This browser can\'t show notifications. Open OTTO in Chrome on your phone (or the installed app).</span>';
+  if (Notification.permission === 'denied') return '<span class="muted">Notifications are blocked for OTTO on this device. Allow them in your phone\'s settings (Chrome: ⋮ → Settings → Site settings → Notifications → OTTO), then come back here.</span>';
+  if (pushIsOn()) return `<span class="muted">On for this device. Your bank is checked about every 15 minutes; when a new charge or deposit shows up (pending ones too) you get a notification like "$43.49 at Wawa · Checking". How quickly depends on when your bank reports it.</span><div class="btns" style="justify-content:flex-start"><button data-a="pushTest">Send a test</button><button class="ghost danger" data-a="pushOff">Turn off</button></div>`;
+  return `<span class="muted">Get a notification on this phone when a new transaction hits your bank, even when OTTO is closed. Turn it on separately on each phone you want it on.</span><div class="btns" style="justify-content:flex-start"><button class="pri" data-a="pushOn">Turn on for this device</button></div>`;
+}
+async function pushOn() {
+  try {
+    if (await Notification.requestPermission() !== 'granted') { toast('Notifications were not allowed'); return render() }
+    setSync('Turning on notifications…');
+    const { key } = await plCall('/push/key');
+    const reg = await navigator.serviceWorker.ready;
+    const old = await reg.pushManager.getSubscription(); if (old) await old.unsubscribe();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(key) });
+    await plCall('/push/subscribe', { sub: sub.toJSON(), items: pushItems() });
+    lsSet('otto-push', { endpoint: sub.endpoint, at: Date.now() });
+    toast('Notifications on for this device'); render();
+  } catch (e) { toast(e.message || "Couldn't turn on notifications") }
+  finally { syncLabel() }
+}
+async function pushOff() {
+  try { const reg = await navigator.serviceWorker.ready, s = await reg.pushManager.getSubscription(), ep = s?.endpoint || lsGet('otto-push', null)?.endpoint; if (s) await s.unsubscribe(); if (ep) await plCall('/push/unsubscribe', { endpoint: ep }) } catch (e) { }
+  try { localStorage.removeItem('otto-push') } catch (e) { }
+  toast('Notifications off for this device'); render();
+}
+// every few hours, after a sync: tell the helper this phone's current address and which accounts to watch
+async function pushRefresh() {
+  const p = lsGet('otto-push', null); if (!p?.endpoint || Date.now() - (p.at || 0) < 6 * 3600e3 || !pushIsOn()) return;
+  try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (!s) { localStorage.removeItem('otto-push'); return } await plCall('/push/subscribe', { sub: s.toJSON(), items: pushItems() }); lsSet('otto-push', { endpoint: s.endpoint, at: Date.now() }) } catch (e) { }
 }
 // sync when the app is opened again after being in the background for a while (phone home-screen app)
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S && gotMeta && gotTx && S.plaid?.at && Date.now() - S.plaid.at > 10 * 60e3) plSync(true) });
@@ -1066,7 +1108,8 @@ const A = {
     commit(() => { S.catRules.unshift(r); recheck() }, 'Rule added and applied to transactions waiting for review') },
   importRules: () => $('#rulesInput').click(),
   bankSync: () => plLinked().length ? plSync() : sfSync(),
-  plSync: () => plSync(), plConnect: () => plConnect(), plFix: el => { closeModal(); plConnect(el.dataset.id) },
+  plSync: () => plSync(), plConnect: () => plConnect(), pushOn, pushOff,
+  pushTest: async () => { try { await plCall('/push/test', { endpoint: lsGet('otto-push', null)?.endpoint }); toast('Test sent. It should pop up in a few seconds.') } catch (e) { toast(e.message || 'Test failed') } }, plFix: el => { closeModal(); plConnect(el.dataset.id) },
   plSaveUrl: () => { const v = ($('#plUrl')?.value || '').trim(); if (v && !/^https:\/\/[^\s/]+/.test(v)) return toast('The address should start with https://'); plSave(p => { if (v) p.url = v.replace(/\/+$/, ''); else delete p.url }, v ? 'Plaid helper address saved' : 'Plaid helper address removed') },
   plRemove: el => { const it = (S.plaid?.items || []).find(x => x.id === el.dataset.id); if (!it) return; confirmBox(`Remove ${esc(it.org || 'this bank')}?`, 'OTTO stops pulling from this bank through Plaid. Everything already imported stays.', async () => { try { await plCall('/remove', { tok: it.tok }) } catch (e) { } plSave(p => { p.items = p.items.filter(x => x !== it && x.id !== it.id); for (const k in p.links) if (k.startsWith('pl|' + it.id + '|')) delete p.links[k] }, 'Bank removed') }, 'Remove') },
   sfConnect, sfRefresh, sfSync, sfDisconnect: () => confirmBox('Disconnect SimpleFIN?', 'The app stops pulling transactions from your bank. Everything already imported stays. To fully revoke access, also remove this app in SimpleFIN Bridge.', () => commit(() => { delete S.sfin }, 'SimpleFIN disconnected'), 'Disconnect'),
