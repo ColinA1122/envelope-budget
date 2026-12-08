@@ -88,15 +88,19 @@ export function errorsOf(j) {
 const cents = v => Math.round(parseFloat(String(v ?? '0').replace(/[$,]/g, '')) * 100) || 0;
 export const balanceOf = a => cents(a.balance);
 
-// one SimpleFIN account -> import rows {date, amount (cents), payee, memo, fitid}. Pending ones are left out; they come in once they post.
+// one SimpleFIN account -> import rows {date, amount (cents), payee, memo, fitid, pending?}.
+// Pending ones come in too (marked pending, dated when the purchase happened); they turn into the posted version later.
 export function toRows(a) {
   const rows = [];
   for (const t of a.transactions || []) {
-    if (t.pending || !+t.posted) continue;
+    const pend = !!t.pending || !+t.posted, when = +t.transacted_at || +t.posted;
+    if (!when) continue;
     const amount = cents(t.amount); if (!amount) continue;
     // the bank's own description is what your rename and category rules were written against
     const payee = String(t.description || t.payee || '').trim();
-    rows.push({ date: dateOf(+t.posted), amount, payee, memo: String(t.memo || '').trim(), fitid: 'sf:' + t.id });
+    const row = { date: dateOf(pend ? when : +t.posted), amount, payee, memo: String(t.memo || '').trim(), fitid: 'sf:' + t.id };
+    if (pend) row.pending = true;
+    rows.push(row);
   }
   return rows.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
 }
