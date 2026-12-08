@@ -203,8 +203,7 @@ function vPlan() {
     <button class="ghost" data-a="addGrp">+ Group</button><button class="ghost" data-a="collapseAll" title="Collapse / expand all">⇅</button><button class="ghost" data-a="undo" ${undo.length ? '' : 'disabled'} title="Undo (Ctrl+Z)">↶</button><button class="ghost" data-a="redo" ${redo.length ? '' : 'disabled'} title="Redo (Ctrl+Shift+Z)">↷</button></div>
   ${S.sample ? '<div class="banner info">You\'re looking at sample data. <button data-a="fresh">Start fresh with my own budget</button></div>' : ''}
   ${!S.groups.length ? '<div class="empty">No categories yet. <button data-a="addGrp">Add a category group</button></div>' : `<table class="plan"><thead><tr><th class="ck"><input type="checkbox" data-a="selAll" aria-label="Select all"></th><th>Category</th><th class="cA">Assigned</th><th class="cN" title="How much more to assign this month to reach each target">Needed</th><th class="hide-s">Activity</th><th class="cV">Available</th></tr></thead><tbody>${rows}</tbody></table>`}
-  ${ui.view !== 'all' && !rows ? '<div class="empty">Nothing here this month.</div>' : ''}
-  <p class="muted pad" style="padding-top:12px">Tip: type math in Assigned (200+50). Click an Available amount to move money. Unspent money rolls into next month.</p>`;
+  ${ui.view !== 'all' && !rows ? '<div class="empty">Nothing here this month.</div>' : ''}`;
 }
 
 // ---------- inspector ----------
