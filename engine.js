@@ -447,5 +447,8 @@ export function spendingBy(S, from, to) { // {catId: cents spent (positive)} in 
   return r;
 }
 export function netWorthSeries(S, months) {
-  return months.map(m => { const end = `${m}-31`; let assets = 0, debts = 0; const b = {}; for (const t of S.txns) if (t.date <= end) b[t.accountId] = (b[t.accountId] || 0) + t.amount; for (const a of S.accounts) { const v = b[a.id] || 0; if (v >= 0) assets += v; else debts += v } return { m, assets, debts, net: assets + debts } });
+  // an account added with a starting balance already existed before that day: count it at that balance in earlier months, not $0
+  const sb = {}; for (const t of S.txns) if (t.payee === 'Starting balance' && (!sb[t.accountId] || t.date < sb[t.accountId].date)) sb[t.accountId] = t;
+  const first = {}; for (const t of S.txns) if (!first[t.accountId] || t.date < first[t.accountId]) first[t.accountId] = t.date;
+  return months.map(m => { const end = `${m}-31`; let assets = 0, debts = 0; const b = {}; for (const t of S.txns) if (t.date <= end) b[t.accountId] = (b[t.accountId] || 0) + t.amount; for (const a of S.accounts) { let v = b[a.id] || 0; const s = sb[a.id]; if (s && s.date > end && first[a.id] === s.date) v = s.amount; if (v >= 0) assets += v; else debts += v } return { m, assets, debts, net: assets + debts } });
 }
