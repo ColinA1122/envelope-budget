@@ -734,8 +734,14 @@ async function plSync(auto) {
         if (pp.update.length || pp.remove.length) commit(() => { for (const u of pp.update) { const t = S.txns.find(x => x.id === u.id); if (!t) continue; if (u.set.sfPending === false) posted++; for (const k in u.set) { if (k === 'sfPending' && !u.set[k]) delete t.sfPending; else t[k] = u.set[k] } } const gone = new Set(pp.remove); dropped = pp.remove.length; S.txns = S.txns.filter(t => !gone.has(t.id)) });
         const r = importRows(pp.rows, id, fromFor(id)); fresh += r.added + posted + dropped;
         const extra = [posted ? `${posted} pending posted` : '', dropped ? `${dropped} pending dropped by the bank` : ''].filter(Boolean).join(', ');
-        const msg = r.added || r.matched ? r.msg + (extra ? '. ' + extra : '') : extra ? extra[0].toUpperCase() + extra.slice(1) : 'nothing new';
-        const bankA = (info?.accts || []).find(x => x.id === a.id), b = E.balances(S)[id];
+        let msg = r.added || r.matched ? r.msg + (extra ? '. ' + extra : '') : extra ? extra[0].toUpperCase() + extra.slice(1) : 'nothing new';
+        const bankA = (info?.accts || []).find(x => x.id === a.id);
+        // tracking accounts (investments, savings you don't budget): follow the bank's balance, recording the difference as one "Market change" per day
+        if (bankA && !onBudget(acct(id))) {
+          const diff = bankA.balance - E.balances(S)[id].working;
+          if (diff) { commit(() => { const ex = S.txns.find(t => t.accountId === id && t.payee === 'Market change' && t.date === today() && t.cleared !== 'r'); if (ex) { ex.amount += diff; if (!ex.amount) S.txns = S.txns.filter(t => t !== ex) } else S.txns.push({ id: uid(), date: today(), accountId: id, payee: 'Market change', catId: null, memo: 'Updated to match the bank balance', amount: diff, cleared: 'c', approved: true, flag: '' }) }); msg = (msg === 'nothing new' ? '' : msg + '. ') + `Market change ${diff > 0 ? '+' : ''}${fmt(diff)}` }
+        }
+        const b = E.balances(S)[id];
         out.push(`<b>${esc(name)}</b>: ${esc(msg)}${bankA ? `<br><span class="muted">Bank balance ${fmt(bankA.balance)} · OTTO cleared ${fmt(b.cleared)}, with pending ${fmt(b.working)}</span>` : ''}`);
       }
       cursors[it.id] = d.cursor;
