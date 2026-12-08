@@ -703,9 +703,12 @@ async function plConnect(fixId, resume) {
   } catch (e) { syncLabel(); toast(e.message || 'Could not connect') }
 }
 let plBusy = false;
-async function plSync() {
-  const pl = S.plaid; const links = plLinked(); if (!pl?.url || !links.length) return toast('Connect a bank and pick where its accounts go (Settings → Bank connection (Plaid))');
-  if (plBusy) return; plBusy = true;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// auto: the quiet sync that runs when OTTO opens or comes back on screen (no summary window; skipped if any device synced in the last 2 minutes)
+async function plSync(auto) {
+  const pl = S.plaid; const links = plLinked(); if (!pl?.url || !links.length) return auto ? null : toast('Connect a bank and pick where its accounts go (Settings → Bank connection (Plaid))');
+  if (auto === true && pl.at && Date.now() - pl.at < 2 * 60e3) return;
+  if (plBusy) return; plBusy = true; let fresh = 0;
   try {
     const items = (pl.items || []).filter(it => (it.accts || []).some(a => plLinks()[PL.keyOf(it.id, a.id)]));
     // ask the banks for anything new, give them a few seconds, then collect
@@ -719,13 +722,15 @@ async function plSync() {
       catch (e) { out.push(`<b>${esc(it.org || 'Bank')}</b>: <span class="neg">${esc(e.message)}</span>${/ITEM_LOGIN_REQUIRED|PENDING_EXPIRATION/.test(e.code) ? ` <button class="link" data-a="plFix" data-id="${esc(it.id)}">Reconnect</button>` : ''}`); continue }
       let info = null; try { info = await plAccounts(it) } catch (e) { }
       if (info) balances[it.id] = info.accts;
+      // don't redraw the screen while you're typing or have a window open
+      if (auto === true) while (busy()) await sleep(1000);
       for (const a of it.accts || []) {
         const id = plLinks()[PL.keyOf(it.id, a.id)]; if (!id || !acct(id) || acct(id).closed) continue;
         const mine = x => x.account === a.id, name = acct(id).name;
         const pp = E.planPlaid(S, id, PL.toRows(d.added.filter(mine)), PL.toRows(d.modified.filter(mine)), d.removed);
         let posted = 0, dropped = 0;
         if (pp.update.length || pp.remove.length) commit(() => { for (const u of pp.update) { const t = S.txns.find(x => x.id === u.id); if (!t) continue; if (u.set.sfPending === false) posted++; for (const k in u.set) { if (k === 'sfPending' && !u.set[k]) delete t.sfPending; else t[k] = u.set[k] } } const gone = new Set(pp.remove); dropped = pp.remove.length; S.txns = S.txns.filter(t => !gone.has(t.id)) });
-        const r = importRows(pp.rows, id, fromFor(id));
+        const r = importRows(pp.rows, id, fromFor(id)); fresh += r.added + posted + dropped;
         const extra = [posted ? `${posted} pending posted` : '', dropped ? `${dropped} pending dropped by the bank` : ''].filter(Boolean).join(', ');
         const msg = r.added || r.matched ? r.msg + (extra ? '. ' + extra : '') : extra ? extra[0].toUpperCase() + extra.slice(1) : 'nothing new';
         const bankA = (info?.accts || []).find(x => x.id === a.id), b = E.balances(S)[id];
@@ -733,11 +738,15 @@ async function plSync() {
       }
       cursors[it.id] = d.cursor;
     }
+    if (auto === true) while (busy()) await sleep(1000);
     commit(() => { for (const it of S.plaid.items) { if (cursors[it.id] != null) it.cursor = cursors[it.id]; if (balances[it.id]) it.accts = balances[it.id] } S.plaid.at = Date.now() });
+    if (auto === true) { const bad = out.filter(l => l.includes('class="neg"')).length; if (fresh) toast(`Bank synced · ${fresh} new or updated`); else if (bad) toast('Bank sync needs attention (Settings → Bank connection)'); return }
     modal(`<h3>Bank sync</h3>${out.map(l => `<p style="margin:0 0 10px">${l}</p>`).join('') || '<p class="muted">Nothing linked yet.</p>'}<div class="btns">${S.txns.some(t => t.approved === false) ? '<button data-a="gotoReview">Review transactions</button>' : ''}<button class="pri" data-a="closeModal">Done</button></div>`);
-  } catch (e) { toast(e.message || 'Sync failed') }
+  } catch (e) { if (auto !== true || !/sign in to OTTO/i.test(e.message || '')) toast(e.message || 'Sync failed') }
   finally { plBusy = false; syncLabel() }
 }
+// sync when the app is opened again after being in the background for a while (phone home-screen app)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S && gotMeta && gotTx && S.plaid?.at && Date.now() - S.plaid.at > 10 * 60e3) plSync(true) });
 // coming back from a bank's own login page (Chase and others): finish connecting
 function plResume() {
   if (!/[?&]oauth_state_id=/.test(location.search)) return;
@@ -952,7 +961,7 @@ const A = {
     commit(() => { S.catRules.unshift(r); recheck() }, 'Rule added and applied to transactions waiting for review') },
   importRules: () => $('#rulesInput').click(),
   bankSync: () => plLinked().length ? plSync() : sfSync(),
-  plSync, plConnect: () => plConnect(), plFix: el => { closeModal(); plConnect(el.dataset.id) },
+  plSync: () => plSync(), plConnect: () => plConnect(), plFix: el => { closeModal(); plConnect(el.dataset.id) },
   plSaveUrl: () => { const v = ($('#plUrl')?.value || '').trim(); if (v && !/^https:\/\/[^\s/]+/.test(v)) return toast('The address should start with https://'); plSave(p => { if (v) p.url = v.replace(/\/+$/, ''); else delete p.url }, v ? 'Plaid helper address saved' : 'Plaid helper address removed') },
   plRemove: el => { const it = (S.plaid?.items || []).find(x => x.id === el.dataset.id); if (!it) return; confirmBox(`Remove ${esc(it.org || 'this bank')}?`, 'OTTO stops pulling from this bank through Plaid. Everything already imported stays.', async () => { try { await plCall('/remove', { tok: it.tok }) } catch (e) { } plSave(p => { p.items = p.items.filter(x => x !== it && x.id !== it.id); for (const k in p.links) if (k.startsWith('pl|' + it.id + '|')) delete p.links[k] }, 'Bank removed') }, 'Remove') },
   sfConnect, sfRefresh, sfSync, sfDisconnect: () => confirmBox('Disconnect SimpleFIN?', 'The app stops pulling transactions from your bank. Everything already imported stays. To fully revoke access, also remove this app in SimpleFIN Bridge.', () => commit(() => { delete S.sfin }, 'SimpleFIN disconnected'), 'Disconnect'),
@@ -1096,7 +1105,7 @@ let dueChecked = false;
 function afterLoad() {
   if (!gotMeta || !gotTx) return;
   normalize(S);
-  if (!dueChecked) { dueChecked = true; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before) } setTimeout(plResume, 0) }
+  if (!dueChecked) { dueChecked = true; const before = clone(S); if (E.enterDue(S, today())) { ver++; persist(before) } setTimeout(() => { if (/[?&]oauth_state_id=/.test(location.search)) plResume(); else plSync(true) }, 0) }
   ver++; sched();
 }
 onAuthStateChanged(auth, u => {
