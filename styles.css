@@ -315,3 +315,10 @@ svg.chart .base{stroke:var(--line)}
   .dlg{align-self:end;border-radius:18px 18px 0 0;width:100%}
   .ov{padding:0}
 }
+
+/* feel like an app, not a web page: no pinch/double-tap zoom, no rubber-band or pull-to-refresh, no grey tap flash, no text selection on buttons */
+html,body{overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+*{-webkit-tap-highlight-color:transparent}
+body{touch-action:pan-x pan-y}
+button,a,.bnav,.side,.mtop,summary,th,.tabs{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+@media(max-width:760px){input,select,textarea{font-size:16px}}
