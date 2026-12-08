@@ -349,3 +349,14 @@ a.rrow+a.rrow{border-top:1px solid var(--line)}
 .rback{color:var(--acc);text-decoration:none;font-weight:600;white-space:nowrap}
 .rrange{width:auto;border-radius:99px;padding:6px 12px;min-height:34px;font-weight:600}
 @media(max-width:760px){.rhead{padding:10px 14px}.rhead h2{display:none}.rrange{margin-left:auto}}
+
+/* spending trends */
+.tpace{display:flex;flex-direction:column;gap:2px;margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(31,71,51,.07)}.tpace.neg{background:rgba(200,60,50,.08)}.tpace span{font-size:13px;color:var(--dim)}
+.tlist{display:grid;margin-top:8px}
+.trow{display:flex;align-items:center;gap:12px;padding:10px 2px;border-top:1px solid var(--line)}.trow:first-child{border-top:0}.trow.tap{cursor:pointer}
+.trow .tn{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.trow .tn small{font-size:12px}
+.trow .tv{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none}.trow .tv small{font-size:12px}
+.spark{width:90px;height:26px;flex:none}
+.tchg{font-size:11px;font-weight:700;border-radius:99px;padding:1px 7px;background:var(--line);color:var(--dim)}.tchg.up{background:rgba(200,60,50,.12);color:var(--bad)}.tchg.down{background:rgba(31,71,51,.12);color:#2f7a4f}
+@media(max-width:760px){.spark{width:64px}}
+.trow .num.pos{color:#2f7a4f}.tpace.pos b{color:#2f7a4f}
