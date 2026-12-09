@@ -430,6 +430,63 @@ function editRow(t, cols, accId, isSched) {
    <div class="btns all">${!isNew ? `<button type="button" class="danger l" data-a="delTx">Delete</button>` : '<span class="muted l">Future dates or a repeat create a scheduled transaction.</span>'}<button type="button" data-a="cancelTx">Cancel</button>${isNew ? '<button type="submit" name="again" value="1">Save and add another</button>' : ''}<button type="submit" class="pri">Save</button></div>
   </form></td></tr>`;
 }
+// ---------- add a transaction: a simple sheet (amount first, like a phone banking app) ----------
+function addSheet(keep) {
+  const accId = keep?.acc || (ui.route === 'acct' && acct(ui.acct) && !acct(ui.acct).closed ? ui.acct : S.accounts.find(x => !x.closed && onBudget(x))?.id);
+  const payees = [...new Set(S.txns.filter(x => !x.transferAcct && x.payee && x.payee !== 'Starting balance' && x.payee !== 'Market change').map(x => x.payee))].sort();
+  const open = S.accounts.filter(x => !x.closed);
+  const row = (label, ctl, cls = '') => `<label class="arow ${cls}"><span>${label}</span>${ctl}</label>`;
+  ui.edit = null; ui.editSched = null;
+  modal(`<form id="txf" class="addtx" data-id="" novalidate>
+    <div class="atop"><h3>New transaction</h3><button type="button" class="ghost ax" data-a="closeModal" aria-label="Close">✕</button></div>
+    <div class="seg"><button type="button" data-a="atMode" data-k="out" class="on">Expense</button><button type="button" data-a="atMode" data-k="in">Income</button><button type="button" data-a="atMode" data-k="xfer">Transfer</button></div>
+    <div class="amt"><span id="atSign">−$</span><input id="atAmt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="Amount"></div>
+    <input type="hidden" name="out"><input type="hidden" name="in">
+    <div class="acard">
+      ${row('Payee', `<input name="payee" list="atPayees" autocomplete="off" placeholder="Who was it?">`, 'r-payee')}
+      <datalist id="atPayees">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+      ${row('Category', `<select name="cat"><option value="">Choose…</option>${catOptions('')}</select>`, 'r-cat')}
+      ${row('To account', `<select name="xfer"><option value="">Choose…</option>${open.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>`, 'r-xfer')}
+      ${row('<span class="r-from">From account</span><span class="r-acc">Account</span>', `<select name="acc">${open.map(x => `<option value="${x.id}" ${x.id === accId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`, 'r-acct')}
+      <div class="arow"><span>Date</span><div class="adate"><button type="button" class="chip" data-a="atDay" data-d="t">Today</button><button type="button" class="chip" data-a="atDay" data-d="y">Yesterday</button><input type="date" name="date" value="${keep?.date || today()}" required></div></div>
+      ${row('Memo', `<input name="memo" placeholder="Optional" autocomplete="off">`)}
+    </div>
+    <details class="amore"><summary>More options</summary><div class="acard">
+      ${row('Flag', `<select name="flag"><option value="">None</option>${FLAGS.map(f => `<option value="${f}">${esc(flagName(f))}</option>`).join('')}</select>`)}
+      ${row('Repeat', `<select name="freq">${E.FREQS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>`)}
+      <span class="muted" style="font-size:12px;padding:0 2px">A future date or a repeat makes it a scheduled transaction.</span>
+    </div></details>
+    <div class="abtns"><button type="submit" name="again" value="1">Save & add another</button><button type="submit" class="pri">Save</button></div>
+  </form>`);
+  const f = $('#txf.addtx'); f.dataset.mode = 'out'; atMode(keep?.mode || 'out');
+  // pick the category you used last time for this payee
+  f.payee.addEventListener('change', () => { if (f.cat.dataset.touched) return; const p = f.payee.value.trim().toLowerCase(); const last = S.txns.filter(t => (t.payee || '').toLowerCase() === p && t.catId && t.catId !== 'split').sort((a, b) => b.date < a.date ? -1 : 1)[0]; if (last && f.cat.querySelector(`option[value="${last.catId}"]`)) f.cat.value = last.catId });
+  f.cat.addEventListener('change', () => { f.cat.dataset.touched = 1 });
+  f.date.addEventListener('change', atChips); atChips();
+  setTimeout(() => $('#atAmt')?.focus(), 60);
+}
+function atMode(k) {
+  const f = $('#txf.addtx'); if (!f) return; f.dataset.mode = k;
+  f.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+  $('#atSign').textContent = k === 'in' ? '+$' : k === 'xfer' ? '$' : '−$';
+  f.querySelector('.r-payee').hidden = k === 'xfer'; f.querySelector('.r-xfer').hidden = k !== 'xfer'; f.querySelector('.r-cat').hidden = k === 'xfer';
+  f.querySelector('.r-from').hidden = k !== 'xfer'; f.querySelector('.r-acc').hidden = k === 'xfer';
+  f.payee.placeholder = k === 'in' ? 'Who paid you?' : 'Who was it?';
+  if (k === 'in' && !f.cat.dataset.touched) f.cat.value = 'rta';
+  if (k === 'out' && f.cat.value === 'rta' && !f.cat.dataset.touched) f.cat.value = '';
+}
+function atChips() { const f = $('#txf.addtx'); if (!f) return; f.querySelectorAll('.adate .chip').forEach(c => c.classList.toggle('on', f.date.value === (c.dataset.d === 'y' ? E.addDays(today(), -1) : today()))) }
+// fill the hidden outflow/inflow fields and save through the same code as the register
+function atSubmit(f, again) {
+  const v = parse($('#atAmt').value || ''); if (!v || isNaN(v) || v < 0) { toast('Enter an amount'); $('#atAmt').focus(); return }
+  const k = f.dataset.mode; f.out.value = k === 'in' ? '' : dec(v); f.in.value = k === 'in' ? dec(v) : '';
+  if (k === 'xfer') { if (!f.xfer.value) return toast('Pick the account it went to'); if (f.xfer.value === f.acc.value) return toast('Pick two different accounts'); f.payee.value = ''; const to = acct(f.xfer.value); f.cat.value = to && !onBudget(to) && onBudget(acct(f.acc.value)) ? f.cat.value : '' }
+  else { f.xfer.value = ''; if (!f.payee.value.trim()) { toast(k === 'in' ? 'Who paid you?' : 'Enter who you paid'); f.payee.focus(); return } }
+  const keep = { acc: f.acc.value, date: f.date.value, mode: k };
+  ui.edit = 'sheet'; saveTx(f, false);
+  if (ui.edit === 'sheet') { ui.edit = null; return }   // didn't save (a message says why)
+  ui.edit = null; closeModal(); if (again) setTimeout(() => addSheet(keep), 50);
+}
 function vAccountsList() {
   const b = E.balances(S); const secs = [['Cash', a => onBudget(a) && !isCredit(a) && !a.closed], ['Credit', a => isCredit(a) && !a.closed], ['Tracking', a => !onBudget(a) && !a.closed], ['Closed', a => a.closed]];
   let h = `<div class="alist"><a href="#acct/all"><b>All Accounts</b><b>${fmt(S.accounts.filter(a => !a.closed).reduce((s, a) => s + b[a.id].working, 0))}</b></a>`;
@@ -1155,7 +1212,7 @@ const A = {
   txOpen: el => { const t = S.txns.find(x => x.id === el.dataset.id); if (!t) return; closeModal(); ui.q = ''; ui.quick = 'all'; ui.range = 'all'; ui.limit = Math.max(ui.limit, 100000); ui.acct = t.accountId; ui.txSel.clear(); ui.edit = t.id; ui.editSched = null; go('acct/' + t.accountId) },
   txPopDel: el => { const id = el.dataset.id, back = el.dataset.back, t = S.txns.find(x => x.id === id); if (!t) return; confirmBox('Delete this transaction?', `${esc(t.payee)} · ${fmt(t.amount)} on ${fmtDate(t.date)}. You can undo right after.`, () => { commit(() => { S.txns = S.txns.filter(x => x.id !== id && x.id !== t.transferId) }, 'Deleted'); if (back) activityDialog(back) }, 'Delete') },
   // accounts
-  addTx: () => { ui.edit = 'new'; ui.editSched = null; render() }, quickAdd: () => { ui.edit = 'new'; ui.editSched = null; if (ui.route !== 'acct') go('acct/' + (ui.acct && acct(ui.acct) && !acct(ui.acct).closed ? ui.acct : 'all')); else render() },
+  addTx: () => addSheet(), quickAdd: () => addSheet(), atMode: el => atMode(el.dataset.k), atDay: el => { const f = $('#txf.addtx'); if (f) f.date.value = el.dataset.d === 'y' ? E.addDays(today(), -1) : today(); atChips() },
   cancelTx: () => { ui.edit = null; ui.editSched = null; render() },
   editSched: (el, e) => { if (e.target.closest('button')) return; ui.editSched = el.dataset.id; ui.edit = null; render() },
   enterNow: el => { const s = S.scheduled.find(x => x.id === el.dataset.id); commit(() => { const id = 's' + s.id + s.date.replace(/-/g, ''); S.txns.push(...E.materialize(S, s, today(), id + 'n')); s.date = E.nextDate(s.date, s.freq, s.dom); if (!s.date) S.scheduled = S.scheduled.filter(x => x !== s) }, 'Entered') },
@@ -1260,7 +1317,7 @@ document.addEventListener('input', e => {
   if (t.closest && t.closest('#splits') || (t.closest && t.closest('#txf') && (t.name === 'in' || t.name === 'out'))) splitLeft();
 });
 document.addEventListener('toggle', e => { const d = e.target; if (!d.dataset || !d.dataset.sec) return; d.open ? ui.open.add(d.dataset.sec) : ui.open.delete(d.dataset.sec); lsSet('eb-open', [...ui.open]) }, true);
-document.addEventListener('submit', e => { if (e.target.id === 'txf') { e.preventDefault(); saveTx(e.target, e.submitter && e.submitter.name === 'again') } });
+document.addEventListener('submit', e => { if (e.target.id === 'txf') { e.preventDefault(); const again = e.submitter && e.submitter.name === 'again'; if (e.target.classList.contains('addtx')) atSubmit(e.target, again); else saveTx(e.target, again) } });
 document.addEventListener('focusin', e => { if (e.target.dataset?.asg) e.target.select() });
 document.addEventListener('keydown', e => {
   const t = e.target, typing = /INPUT|TEXTAREA|SELECT/.test(t.tagName);
