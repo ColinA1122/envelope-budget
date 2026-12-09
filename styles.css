@@ -380,3 +380,9 @@ a.rrow+a.rrow{border-top:1px solid var(--line)}
 .amore summary{cursor:pointer;color:var(--acc);font-weight:600;font-size:14px;list-style:none;padding:2px}.amore summary::-webkit-details-marker{display:none}.amore[open] summary{margin-bottom:8px}
 .abtns{display:grid;grid-template-columns:1fr 1fr;gap:10px}.abtns button{min-height:48px;border-radius:12px;font-weight:600}
 @media(max-width:760px){.amt input{font-size:40px}.arow input,.arow select{font-size:16px}}
+/* phone keyboard open: popup sits in the visible area above it, Save stays pinned, everything a bit tighter */
+.ov{bottom:auto;top:var(--vvt,0);height:var(--vvh,100%)}
+.dlg{max-height:min(90vh,calc(var(--vvh,100vh) - 24px))}
+.addtx .abtns{position:sticky;bottom:-20px;margin:0 -20px -20px;padding:10px 20px calc(12px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line);z-index:1}
+@media(max-width:760px){.dlg{max-height:calc(var(--vvh,100vh) - 8px)}}
+.kb .addtx{gap:8px}.kb .addtx .amt{padding:0}.kb .addtx .amt span{font-size:22px}.kb .addtx .amt input{font-size:30px}.kb .arow{min-height:44px;padding:3px 12px}.kb .atop h3{font-size:16px}.kb .addtx .abtns{padding-bottom:10px}.kb .abtns button{min-height:42px}
