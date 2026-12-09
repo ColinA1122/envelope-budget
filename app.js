@@ -988,6 +988,11 @@ function modal(html, bind, wide) {
   bind && bind(d);
 }
 function closeModal() { $('#ov').classList.remove('on'); if (renderLater) { renderLater = false; setTimeout(render, 0) } }
+// phone keyboard: fit popups into the part of the screen the keyboard leaves visible, and keep the field you tap in view
+const vv = window.visualViewport;
+function fitVV() { if (!vv) return; const r = document.documentElement; r.style.setProperty('--vvh', vv.height + 'px'); r.style.setProperty('--vvt', vv.offsetTop + 'px'); r.classList.toggle('kb', innerHeight - vv.height > 120) }
+if (vv) { vv.addEventListener('resize', fitVV); vv.addEventListener('scroll', fitVV); fitVV() }
+document.addEventListener('focusin', e => { const el = e.target; if (!el.closest || !el.closest('.dlg') || !el.matches('input,select,textarea')) return; setTimeout(() => { fitVV(); (el.closest('.arow') || el).scrollIntoView({ block: 'nearest' }) }, 350) });
 const ask = (title, fields, onOk, okLabel = 'Save', extra = '') => modal(`<h3>${esc(title)}</h3><form id="mf" class="tf">${fields.map(f => f.type === 'select' ? `<label>${f.label}<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${v === f.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : f.type === 'textarea' ? `<label>${f.label}<textarea name="${f.name}">${esc(f.value || '')}</textarea></label>` : f.type === 'html' ? f.html : `<label>${f.label}<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.num ? 'inputmode="decimal"' : ''} ${f.req ? 'required' : ''} placeholder="${esc(f.ph || '')}"></label>`).join('')}${extra}<div class="btns"><button type="button" data-a="closeModal">Cancel</button><button class="pri">${okLabel}</button></div></form>`, d => { d.querySelector('#mf').onsubmit = e => { e.preventDefault(); const o = Object.fromEntries(new FormData(e.target)); if (onOk(o, e.target) !== false) closeModal() } });
 const confirmBox = (title, msg, onOk, okLabel = 'Continue', danger = true) => modal(`<h3>${esc(title)}</h3><p class="muted" style="margin:0">${msg}</p><div class="btns"><button data-a="closeModal">Cancel</button><button class="${danger ? 'pri danger' : 'pri'}" id="okb">${esc(okLabel)}</button></div>`, d => d.querySelector('#okb').onclick = () => { closeModal(); onOk() });
 
